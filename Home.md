@@ -1,1 +1,35 @@
-Welcome to the spring-boot-starter-template wiki!
+# Spring Boot Starter Template — 실습 문서
+
+공통 응답·예외, Security·JWT, WebSocket, 회원·자사/소셜 인증, Refresh Token(RDB↔Redis), OAuth2 를 처음부터 쌓아 올리는 실습 시리즈입니다. 코드는 `core`·`auth` 두 브랜치와 일치합니다.
+
+## 목차
+
+### Part 01 — 프로젝트와 공통 인프라
+
+- [01-1. 프로젝트 시작](01-1-프로젝트-시작)
+- [01-2. 요청 추적](01-2-요청-추적)
+- [01-3. 공통 응답과 예외 처리](01-3-공통-응답과-예외-처리)
+- [01-4. 테스트 체계](01-4-테스트-체계)
+
+### Part 02 — Spring Security · JWT
+
+- [02-1. JWT 발급·검증과 인증 필터](02-1-JWT-발급-검증과-인증-필터)
+- [02-2. SecurityConfig와 실패 응답](02-2-SecurityConfig와-실패-응답)
+
+### Part 03 — WebSocket (STOMP)
+
+- [03-1. STOMP 설정과 채널 인증](03-1-STOMP-설정과-채널-인증)
+- [03-2. 이벤트 발행과 예외 프레임](03-2-이벤트-발행과-예외-프레임)
+
+### Part 04 — 회원 도메인과 자사 인증
+
+- [04-1. 계정 모델과 스키마](04-1-계정-모델과-스키마)
+- [04-2. Refresh Token 저장소](04-2-Refresh-Token-저장소)
+- [04-3. 인증 서비스와 API](04-3-인증-서비스와-API)
+- [04-4. RDB ↔ Redis 전략 전환](04-4-RDB-Redis-전략-전환)
+
+### Part 05 — OAuth2 소셜 로그인
+
+- [05-1. OAuth2 흐름과 등록 · 인가요청 쿠키](05-1-OAuth2-흐름과-등록-인가요청-쿠키)
+- [05-2. UserInfo 파싱과 회원 매핑 · 핸들러](05-2-UserInfo-파싱과-회원-매핑-핸들러)
+- [05-3. 전체 검증과 아키텍처 복기](05-3-전체-검증과-아키텍처-복기)
