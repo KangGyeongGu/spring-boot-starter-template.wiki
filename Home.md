@@ -1,6 +1,7 @@
-# Spring Boot Starter Template — 실습 문서
+# Spring Boot Starter Template
 
-공통 응답·예외, Security·JWT, WebSocket, 회원·자사/소셜 인증, Refresh Token(RDB↔Redis), OAuth2 를 처음부터 쌓아 올리는 실습 시리즈입니다. 코드는 `core`·`auth` 두 브랜치와 일치합니다.
+Spring Boot WAS application 공통 스타터 템플릿
+
 
 ## 목차
 
