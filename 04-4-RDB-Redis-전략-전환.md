@@ -21,6 +21,8 @@ flowchart LR
 
 같은 저장소 자리를 토글로 Redis 구현으로 바꾼다.
 
+</br>
+
 ## 목차
 
 - [1. 조건부 빈으로 저장소를 토글하는 구조](#1-조건부-빈으로-저장소를-토글하는-구조)
@@ -32,6 +34,8 @@ flowchart LR
 - [7. RedisConfig](#7-redisconfig)
 - [8. RedisRefreshTokenStore](#8-redisrefreshtokenstore)
 - [9. 설정 추가](#9-설정-추가)
+
+</br>
 
 ## 1. 조건부 빈으로 저장소를 토글하는 구조
 
@@ -71,6 +75,8 @@ flowchart TB
     IF -.->|"@ConditionalOnProperty redis"| REDIS
 ```
 
+</br>
+
 ## 2. Redis 네이티브 TTL 과 RDB purge 스케줄러
 
 두 저장소는 만료를 누가 관리하느냐가 근본적으로 다르다.
@@ -82,6 +88,8 @@ RDB 는 만료를 스스로 처리하지 못한다. `expires_at` 컬럼을 두�
 Redis 는 만료가 기본 기능이다. 키에 TTL(Time To Live)을 걸면 그 시간이 지난 키를 Redis 가 스스로 제거한다. 저장 시 남은 수명을 TTL 로 설정하면 만료된 토큰은 조회 시점에 이미 사라져 있어, 별도 정리 작업이 필요 없다. 그래서 Redis 저장소를 쓰면 `RefreshTokenScheduler` 는 뜨지 않는다(1절의 조건).
 
 Refresh Token 은 발급 순간부터 수명이 정해지고 그 뒤엔 무의미해지는, 만료 관리가 핵심인 데이터다. RDB 는 이를 컬럼+스케줄러로 흉내 내지만 Redis 는 저장 시 TTL 한 번으로 끝난다.
+
+</br>
 
 ## 3. GETDEL 원자 소비와 tombstone
 
@@ -110,6 +118,8 @@ RDB 는 `used_at IS NULL` 조건부 UPDATE 로 경쟁을 걸렀다(04-2). Redis 
 
 `refresh:member:<id>` 색인에도 `save` 가 매번 EXPIRE 로 TTL 을 다시 건다. 이 EXPIRE 는 색인 줄의 수명을 방금 저장한 최신 토큰의 수명으로 갱신하는 의미다. 회원이 로그인을 이어 가는 동안 색인은 가장 나중 토큰이 살아 있는 한 유지되고, 모든 토큰이 만료되면 색인도 함께 사라진다.
 
+</br>
+
 ## 4. 요구사항 정의
 
 이 문서에서 만드는 것은 다음과 같다.
@@ -123,6 +133,8 @@ RDB 는 `used_at IS NULL` 조건부 UPDATE 로 경쟁을 걸렀다(04-2). Redis 
 (4) `RefreshTokenStore` 의 Redis 구현(`RedisRefreshTokenStore`). GETDEL 원자 소비와 tombstone 재사용 탐지를 담는다.
 
 (5) Redis 접속 환경변수 추가(`.env.example`).
+
+</br>
 
 ## 5. 의존성 추가
 
@@ -220,6 +232,8 @@ tasks.register('integrationTest', Test) {
 
 `spring-boot-starter-data-redis`: Lettuce 클라이언트와 `RedisTemplate` 을 딸려 온다. 이 의존이 있으면 Spring Boot 가 Redis 자동 구성을 시도하는데, 토글로 켜고 끄는 이 템플릿에서는 자동 구성이 항상 도는 것이 곤란하다. 다음 절에서 막는다.
 
+</br>
+
 ## 6. Redis 자동 구성 제외
 
 `spring-boot-starter-data-redis` 를 추가하면 `RedisAutoConfiguration` 이 활성화되어 앱 기동 시 Redis 연결을 구성하려 든다. Redis 가 선택 기능인 이 템플릿에서는 `store=rdb` 로 Redis 없이 도는 환경에서도 자동 구성이 연결을 시도해 불필요한 의존이 생긴다. 자동 구성을 기본에서 제외하고 `store=redis` 일 때만 직접 구성한다(다음 절).
@@ -262,6 +276,8 @@ spring:
 ```
 
 `store=rdb` 로 Redis 없이 도는 환경까지 포함해, Redis 레포지토리 자동설정은 이 프로젝트에서 항상 불필요하므로 프로파일과 무관한 공통 `application.yaml` 에 둔다.
+
+</br>
 
 ## 7. RedisConfig
 
@@ -339,6 +355,8 @@ public class RedisConfig {
 `stringRedisTemplate`: 키·값을 문자열로 직렬화하는 템플릿. Refresh Token 저장소가 다루는 것은 해시 문자열과 회원 ID 문자열뿐이라 이 템플릿을 쓴다.
 
 `redisTemplate`: 키는 `StringRedisSerializer`(읽히는 문자열), 값은 `GenericJackson2JsonRedisSerializer`(JSON) 로 직렬화하는 객체 저장용 템플릿. Refresh Token 저장소는 이 빈을 쓰지 않는다 — 이 빈은 이후 프로젝트가 객체를 Redis 에 캐싱할 때 매번 다시 잡아야 하는 직렬화 설정을 스타터가 미리 제공하는 기본기다.
+
+</br>
 
 ## 8. RedisRefreshTokenStore
 
@@ -472,6 +490,8 @@ public class RedisRefreshTokenStore implements RefreshTokenStore {
 3. tombstone 도 없으면 존재하지 않은 토큰이라 `empty`.
 
 `deleteByMemberId`: 회원 집합에 든 토큰 해시로 토큰 키들을 모으고 마지막에 회원 집합 키까지 한 리스트에 담아, `stringRedisTemplate.delete(keys)` 다중 키 DEL 한 번으로 지운다. 토큰마다 왕복하면 삭제할 토큰이 N 개일 때 왕복이 N+2(집합 조회 1 + 토큰 N + 집합 삭제 1)까지 늘지만, 다중 키 DEL 로 묶으면 왕복이 2(집합 조회 1 + 일괄 삭제 1)로 고정된다.
+
+</br>
 
 ## 9. 설정 추가
 

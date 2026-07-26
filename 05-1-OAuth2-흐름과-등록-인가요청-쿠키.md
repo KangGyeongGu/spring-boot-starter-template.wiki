@@ -28,6 +28,8 @@ flowchart LR
 
 외부 provider 에게 인증을 위임하는 소셜 로그인 경로의 등록·인가요청 왕복을 만든다.
 
+</br>
+
 ## 목차
 
 - [1. OAuth2 인가 코드 그랜트 흐름](#1-oauth2-인가-코드-그랜트-흐름)
@@ -38,6 +40,8 @@ flowchart LR
 - [6. Properties 정의](#6-properties-정의)
 - [7. ClientRegistration 등록](#7-clientregistration-등록)
 - [8. 쿠키 기반 인가 요청 저장소](#8-쿠키-기반-인가-요청-저장소)
+
+</br>
 
 ## 1. OAuth2 인가 코드 그랜트 흐름
 
@@ -57,6 +61,8 @@ flowchart LR
 
 가운데 파란 박스만 우리가 작성하며, 각 박스는 왼쪽 표준 단계의 확장점에 대체(`implements`)·확장(`extends`)·빈 구성으로 꽂힌다. 인가 요청 생성이나 인가 코드→토큰 교환처럼 파란 박스가 없는 단계는 기본 구현 그대로 돈다. 각 확장점의 역할 분담은 다음 절에서 정리한다.
 
+</br>
+
 ## 2. spring-security-oauth2-client 의 역할 분담
 
 위 흐름을 전부 직접 구현하지 않는다. `spring-security-oauth2-client` 스타터가 필터·엔드포인트·토큰 교환·UserInfo 조회를 표준으로 제공하고, 채워 넣는 것은 몇 개의 확장 지점뿐이다. 이 템플릿이 다루는 구성 요소는 다음과 같이 나뉜다.
@@ -70,6 +76,8 @@ flowchart LR
 | `AuthenticationFailureHandler` | 인증 실패 후 처리 | 직접 구현(05-2) |
 
 토큰 교환(인가 코드 → access token)과 콜백 필터(`OAuth2LoginAuthenticationFilter`) 같은 배관은 스타터가 담당한다. 이번 글에서는 provider 등록(`ClientRegistrationRepository`)과 인가 요청 저장소(`AuthorizationRequestRepository`) 두 가지를 구현한다.
+
+</br>
 
 ## 3. 스테이트리스 서버의 인가 요청 보관 문제
 
@@ -86,6 +94,8 @@ flowchart LR
 >
 > 📎 참고: [OWASP - Deserialization of untrusted data](https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data)
 
+</br>
+
 ## 4. 요구사항 정의
 
 이 문서에서 만드는 것은 다음과 같다.
@@ -99,6 +109,8 @@ flowchart LR
 (4) 인가 요청을 HMAC-SHA256 서명 JSON 쿠키로 왕복시키는 `AuthorizationRequestRepository` 를 구현한다. 서명이 일치하지 않으면 인가 요청을 무효로 본다.
 
 소셜 로그인 배선 전체는 `app.auth.social.enabled=true` 일 때만 로드되며, 꺼져 있으면 자사 로그인만으로 정상 기동한다.
+
+</br>
 
 ## 5. 의존성과 설정
 
@@ -313,6 +325,8 @@ GITHUB_CLIENT_SECRET=
 
 콘솔에서 client-id/secret 을 발급받는 절차와 콜백 URL(`http://localhost:8080/login/oauth2/code/{provider}`) 등록 방법은 소스 저장소의 `OAUTH2.md` 에 provider별로 정리돼 있다.
 
+</br>
+
 ## 6. Properties 정의
 
 ### `modules/auth/oauth2/config/OAuth2Properties.java`
@@ -344,6 +358,8 @@ public record OAuth2Properties(
 `prefix = "app.oauth2"`: 성공·실패 리다이렉트 URL 과 provider별 client-id/secret 을 한곳에서 받는다. 소셜 로그인이 곧 OAuth2 이므로 모든 소셜 설정을 `app.oauth2` 아래로 모으고, 활성 여부만 `app.auth.social.enabled` 로 분리해 `@ConditionalOnProperty` 가 읽는다.
 
 `@ConfigurationProperties`: 선언만 하면 Part 01 의 `@ConfigurationPropertiesScan` 이 빈으로 등록하므로 별도 배선이 없다.
+
+</br>
 
 ## 7. ClientRegistration 등록
 
@@ -464,6 +480,8 @@ public class OAuth2ClientRegistrationConfig {
 `IllegalStateException`: 활성화됐는데 등록된 provider 가 하나도 없으면 설정 실수이므로 기동을 멈춘다.
 
 `CLIENT_SECRET_POST`: Kakao·Naver 는 Client Secret 을 요청 본문으로 보낸다. GitHub scope `read:user`·`user:email` 은 이메일 접근을, Kakao·Naver scope 는 콘솔 동의항목 이름에 맞춰 지정했다.
+
+</br>
 
 ## 8. 쿠키 기반 인가 요청 저장소
 

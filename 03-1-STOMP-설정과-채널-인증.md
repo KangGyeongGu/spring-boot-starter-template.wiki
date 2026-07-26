@@ -24,6 +24,8 @@ flowchart LR
 
 STOMP CONNECT 프레임에서 JWT 로 채널을 인증하는 자리를 만든다.
 
+</br>
+
 ## 목차
 
 - [1. WebSocket 위의 STOMP](#1-websocket-위의-stomp)
@@ -32,6 +34,8 @@ STOMP CONNECT 프레임에서 JWT 로 채널을 인증하는 자리를 만든다
 - [4. StompAuthChannelInterceptor](#4-stompauthchannelinterceptor)
 - [5. StompErrorHandler](#5-stomperrorhandler)
 - [6. WebSocketConfig](#6-websocketconfig)
+
+</br>
 
 ## 1. WebSocket 위의 STOMP
 
@@ -67,6 +71,8 @@ Spring 은 destination 을 세 갈래로 나눠 다룬다.
 
 raw WebSocket 만으로 실시간 기능을 만들면 구독 관리, 유저별 전송, 연결 생존 확인(하트비트)을 전부 직접 구현해야 한다. STOMP 와 Spring 의 심플 브로커는 이 셋을 규약과 인프라로 제공한다. 구독은 `SUBSCRIBE`/`UNSUBSCRIBE` 명령으로, 유저별 전송은 `/user` destination 으로, 하트비트는 STOMP 헤더 협상으로 처리된다.
 
+</br>
+
 ## 2. STOMP 채널에서의 인증
 
 ### HTTP 인증과의 차이
@@ -101,6 +107,8 @@ sequenceDiagram
 
 CONNECT 단계에서 던지는 예외는 연결을 거부한다. 이 예외는 `@MessageExceptionHandler` 로 처리되지 않는다. 인터셉터는 메시지 핸들러 앞단이라 핸들러의 예외 처리 범위 밖이다. 인터셉터에서 던진 예외는 별도의 STOMP 에러 핸들러가 ERROR 프레임으로 변환한다(03-2 에서 `@MessageExceptionHandler` 와의 역할 분담을 다룬다).
 
+</br>
+
 ## 3. 요구사항 정의
 
 이 글에서 만드는 것은 다음과 같다.
@@ -114,6 +122,8 @@ CONNECT 단계에서 던지는 예외는 연결을 거부한다. 이 예외는 `
 (4) 브로커·destination 접두어·엔드포인트·하트비트·전송 한도를 설정하는 WebSocket 설정. 하트비트 스케줄러는 `@Scheduled` 실행기와 섞이지 않도록 전용 빈으로 분리한다.
 
 (5) `app.websocket.enabled` 토글로 위 구성 전체를 켜고 끌 수 있게 한다.
+
+</br>
 
 ## 4. StompAuthChannelInterceptor
 
@@ -219,6 +229,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
 `@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true", matchIfMissing = true)`: `app.websocket.enabled` 가 `true` 이거나 값이 없을 때(`matchIfMissing = true`) 빈을 등록한다. WebSocket 관련 빈 전체에 같은 조건을 걸어 토글 한 값으로 묶음을 켜고 끈다(6절).
 
+</br>
+
 ## 5. StompErrorHandler
 
 ### `websocket/exception/StompErrorHandler.java`
@@ -259,6 +271,8 @@ public class StompErrorHandler extends StompSubProtocolErrorHandler {
 `handleClientMessageProcessingError`: 프레임 처리 중 예외가 났을 때 보낼 ERROR 프레임을 조립한다. `MessageDeliveryException` 은 보통 원래 예외를 `getCause` 로 감싸므로 cause 가 있으면 cause 를, 없으면 예외 자체의 메시지를 `message` 헤더에 담는다.
 
 스택 트레이스나 내부 원문은 노출하지 않고, 인터셉터가 던질 때 정한 사용자용 문구("인증이 필요합니다.", "만료된 토큰입니다." 등)만 전달한다. 4절에서 예외 문구를 사용자 관점으로 다듬은 이유가 여기에 있다.
+
+</br>
 
 ## 6. WebSocketConfig
 

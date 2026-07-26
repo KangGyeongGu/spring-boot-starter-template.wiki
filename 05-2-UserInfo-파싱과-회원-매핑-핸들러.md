@@ -21,6 +21,8 @@ flowchart LR
 
 provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은다.
 
+</br>
+
 ## 목차
 
 - [1. provider별 UserInfo 응답의 차이](#1-provider별-userinfo-응답의-차이)
@@ -33,6 +35,8 @@ provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은�
 - [8. 성공·실패 핸들러](#8-성공실패-핸들러)
 - [9. SecurityConfig 배선](#9-securityconfig-배선)
 - [10. 확인](#10-확인)
+
+</br>
 
 ## 1. provider별 UserInfo 응답의 차이
 
@@ -49,6 +53,8 @@ provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은�
 
 그래서 provider별 응답을 각각의 타입 DTO 로 받는다. 응답 JSON 구조를 그대로 닮은 `record` 를 provider 마다 정의하고 `ObjectMapper` 로 Map 을 변환한 뒤, `getProviderId()`·`getEmail()`·`getNickname()` 세 메서드를 가진 공통 인터페이스 `OAuth2UserInfo` 뒤에 숨긴다. 서비스는 인터페이스만 알면 되고, provider별 구조 차이는 각 구현체 안에 갇힌다.
 
+</br>
+
 ## 2. 회원 합류와 fragment 토큰 전달
 
 정규화된 `OAuth2UserInfo` 는 자사 로그인과 동일한 `Member` 허브로 합류한다. Part 04 에서 `Member` 는 로그인 수단과 무관한 회원 본체이고, 로그인 수단은 `LocalAccount`·`SocialAccount` 로 분리했다. 소셜 로그인은 `SocialAccount`(provider + providerId) 로 회원을 식별한다.
@@ -60,6 +66,8 @@ provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은�
 ### 쿼리스트링 대신 fragment
 
 access token 을 쿼리스트링(`?accessToken=...`)이 아니라 URI fragment(`#accessToken=...`)로 전달한다. fragment(`#` 이후)는 브라우저가 서버로 전송하지 않는 부분이다. 쿼리스트링으로 실으면 리다이렉트 대상 서버의 액세스 로그·Referer 헤더·중간 프록시 로그에 토큰이 남을 수 있다. fragment 로 실으면 그 값은 브라우저 안에만 머무르고 프론트엔드 자바스크립트가 `location.hash` 로 읽는다. 서버 로그에 토큰을 남기지 않는 표준적인 방법이다.
+
+</br>
 
 ## 3. 요구사항 정의
 
@@ -78,6 +86,8 @@ access token 을 쿼리스트링(`?accessToken=...`)이 아니라 URI fragment(`
 (6) `SecurityConfig` 에 `oauth2Login` 배선을 추가하고 `/oauth2/**`·`/login/**` 을 permitAll 로 연다.
 
 모든 소셜 컴포넌트는 `app.auth.social.enabled=true` 일 때만 로드된다.
+
+</br>
 
 ## 4. UserInfo 인터페이스와 provider별 파서
 
@@ -378,6 +388,8 @@ record GithubUserInfo(GithubAttributes attributes) implements OAuth2UserInfo {
 
 `email`: 프로필이 비공개면 `null` 로 올 수 있으나 이메일은 선택 정보라 그대로 진행한다.
 
+</br>
+
 ## 5. UserInfo 팩토리
 
 provider 종류에 따라 알맞은 `*UserInfo` 구현을 만드는 팩토리다. Spring 이 넘겨준 `Map<String, Object>` 를 `ObjectMapper.convertValue` 로 provider별 `*Attributes` record 로 변환하고, 그 record 를 `*UserInfo` 로 감싼다. `convertValue` 는 01-3 에서 본 ObjectMapper 의 또 다른 용법으로, JSON 문자열 대신 Map 을 같은 매핑 규칙으로 객체에 바인딩한다.
@@ -416,6 +428,8 @@ public class OAuth2UserInfoFactory {
 요구사항 (2) 를 충족한다.
 
 `switch`: `AuthProvider`(Part 04) 가 네 상수의 열거형이라 네 경우를 모두 덮으면 컴파일러가 완전성을 보장한다. provider 를 추가하면 컴파일 에러로 누락을 알린다.
+
+</br>
 
 ## 6. 회원 매핑 서비스
 
@@ -484,6 +498,8 @@ public class OAuth2MemberService {
 
 `@Transactional`: 두 저장을 한 트랜잭션으로 묶는다.
 
+</br>
+
 ## 7. CustomOAuth2UserService
 
 지금까지의 파서·팩토리·매핑을 Spring Security 의 확장 지점에 잇는다. `DefaultOAuth2UserService` 를 상속해 기본 동작(access token 으로 UserInfo 조회) 뒤에 우리 로직을 덧붙인다.
@@ -550,6 +566,8 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
 `super.loadUser`: provider 의 UserInfo 를 조회해 원본 attributes 를 가진 `OAuth2User` 를 돌려준다. `registrationId` 를 `AuthProvider.from` 으로 열거형화하고, 팩토리로 정규화한 뒤 회원을 조회·생성한다.
 
 `DefaultOAuth2User`: 원본 attributes 에 `memberId`·`email`·`role` 을 더해 반환한다. 세 번째 인자로 `memberId` 를 principal 이름 키로 지정해, 성공 핸들러가 `attributes.get("memberId")` 로 회원을 식별한다. 이 값이 provider 인증과 자사 회원 체계를 잇는 다리다.
+
+</br>
 
 ## 8. 성공·실패 핸들러
 
@@ -668,6 +686,8 @@ public class OAuth2FailureHandler extends SimpleUrlAuthenticationFailureHandler 
 ```
 
 요구사항 (5) 를 충족한다. 실패 상세를 URL 에 노출하지 않고 실패 페이지로만 보낸다.
+
+</br>
 
 ## 9. SecurityConfig 배선
 
@@ -803,6 +823,8 @@ public class SecurityConfig {
 `/oauth2/**`·`/login/**` permitAll: 로그인 시작·콜백 경로다. 인증을 요구하면 로그인 자체가 시작될 수 없다. 자사 로그인 경로(`/api/v1/auth/**`) 는 Part 04 에서 열어 뒀다.
 
 이로써 05-1 의 등록·쿠키 저장소와 이번 글의 파서·매핑·핸들러가 하나의 필터 체인으로 이어져 소셜 로그인 흐름이 완성된다.
+
+</br>
 
 ## 10. 확인
 

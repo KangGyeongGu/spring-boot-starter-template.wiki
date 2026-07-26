@@ -21,6 +21,8 @@ flowchart LR
 
 발급된 refresh 를 해시로 저장하고 회전·재사용 탐지를 담는 저장소를 만든다.
 
+</br>
+
 ## 목차
 
 - [1. 불투명 토큰과 JWT 의 역할 분담](#1-불투명-토큰과-jwt-의-역할-분담)
@@ -33,6 +35,8 @@ flowchart LR
 - [8. 만료 행 정리 스케줄러](#8-만료-행-정리-스케줄러)
 - [9. 설정 추가](#9-설정-추가)
 - [10. 확인: RefreshTokenRepositoryTest](#10-확인-refreshtokenrepositorytest)
+
+</br>
 
 ## 1. 불투명 토큰과 JWT 의 역할 분담
 
@@ -48,6 +52,8 @@ Refresh Token 을 JWT 로 만들면 폐기가 어렵다. JWT 는 스스로 유�
 | 검증 | 매 요청 서명 검증, 저장소 조회 없음 | 저장소 조회로 유효 판정 |
 | 폐기 | 만료까지 유효 | 저장소에서 행 삭제로 즉시 폐기 |
 | 용도 | 매 요청 인증 | Access Token 재발급 |
+
+</br>
 
 ## 2. 해시 저장과 회전, 재사용 탐지
 
@@ -73,6 +79,8 @@ Refresh Token 을 한 번 쓸 때마다 새 것으로 교체하고 옛것을 폐
 
 > **📎 참고**: [OAuth 2.0 Security Best Current Practice — Refresh Token Protection](https://datatracker.ietf.org/doc/html/rfc9700#name-refresh-token-protection)
 
+</br>
+
 ## 3. 요구사항 정의
 
 이 문서에서 만드는 것은 다음과 같다.
@@ -90,6 +98,8 @@ Refresh Token 을 한 번 쓸 때마다 새 것으로 교체하고 옛것을 폐
 (6) 저장소 선택과 쿠키를 위한 설정 키(`application.yml`).
 
 (7) 리포지토리 연산이 회전·재사용 탐지에 필요한 성질을 갖는지 검증하는 통합 테스트.
+
+</br>
 
 ## 4. 쿠키 설정 프로퍼티
 
@@ -121,6 +131,8 @@ public record RefreshTokenProperties(
 `@ConfigurationProperties`: Part 01 의 `@ConfigurationPropertiesScan` 으로 스캔되어, 별도 등록 없이 `app.refresh-token.cookie.*` 값을 바인딩받는다.
 
 `secure`·`sameSite`: 로컬과 운영에서 값이 다르며, 04-3 에서 프로파일별로 채운다.
+
+</br>
 
 ## 5. 토큰 생성기와 해셔
 
@@ -187,6 +199,8 @@ public final class RefreshTokenHasher {
 
 salt 없음(결정성): 같은 원문은 항상 같은 해시를 낸다. 저장 시 해시를 넣고, 제시된 토큰을 같은 방식으로 해시해 행을 찾는 조회에 이 결정성이 필요하다. 결과는 16진 문자열이라 유니크 컬럼의 키로 그대로 쓴다.
 
+</br>
+
 ## 6. TokenPair 와 저장소 인터페이스
 
 ### `modules/auth/token/TokenPair.java`
@@ -238,6 +252,8 @@ public interface RefreshTokenStore {
 raw 토큰 인자: 해싱은 구현 내부의 관심사이므로 상위 계층은 원문만 넘긴다.
 
 `consume`: 회전의 핵심 연산. 성공하면 회원 ID, 소비 실패(무효·재사용)면 `empty` 를 반환한다. 재사용 탐지 시 반환 전에 그 회원의 전 토큰을 폐기한다.
+
+</br>
 
 ## 7. RDB 저장소 구현
 
@@ -332,6 +348,8 @@ public class RdbRefreshTokenStore implements RefreshTokenStore {
 
 `purgeExpired`: 인터페이스 밖의 메서드. 만료 정리는 저장소 계약이 아니라 RDB 구현의 내부 관리 작업이다. Redis 는 네이티브 TTL 로 만료 행이 스스로 사라져 필요 없다(04-4).
 
+</br>
+
 ## 8. 만료 행 정리 스케줄러
 
 RDB 는 만료 행을 스스로 지우지 않는다. `used_at` 보존 정책 때문에 소비된 토큰 행도 만료 전까지 쌓인다. 만료 시점이 지나면 재사용 탐지 창도 끝나 안전하게 지울 수 있으므로 주기 작업으로 처리한다.
@@ -375,6 +393,8 @@ public class RefreshTokenScheduler {
 `@ConditionalOnProperty(havingValue = "rdb")`: RDB 저장소와 같은 조건. Redis 저장소를 쓰면 이 빈은 뜨지 않아, 만료 정리가 저장소 종류에 종속된 관심사임이 드러난다.
 
 `@Scheduled(cron = "${app.refresh-token.purge-cron:0 0 * * * *}")`: 설정이 없으면 매시 정각에 돈다. 스케줄 표현식은 코드의 동작 상수라 인라인 기본값을 둔다.
+
+</br>
 
 ## 9. 설정 추가
 
@@ -457,6 +477,8 @@ REFRESH_TOKEN_STORE=rdb
 요구사항 (6) 을 충족한다.
 
 `secure`·`sameSite`: 프로파일별로 다르므로 `application-local.yml`·`application-prod.yml` 에 나눠 두며, 04-3 에서 채운다.
+
+</br>
 
 ## 10. 확인: RefreshTokenRepositoryTest
 

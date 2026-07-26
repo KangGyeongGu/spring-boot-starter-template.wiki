@@ -22,6 +22,8 @@ flowchart LR
 
 필터가 표시만 해둔 인증/인가 실패를 실제 401/403 응답으로 내려주는 자리를 채운다.
 
+</br>
+
 ## 목차
 
 - [1. SecurityFilterChain의 구성 요소](#1-securityfilterchain의-구성-요소)
@@ -31,6 +33,8 @@ flowchart LR
 - [5. 요구사항 정의](#5-요구사항-정의)
 - [6. 구현](#6-구현)
 - [7. 확인](#7-확인)
+
+</br>
 
 ## 1. SecurityFilterChain의 구성 요소
 
@@ -68,6 +72,8 @@ sequenceDiagram
 
 `JwtAuthenticationFilter`가 인증만 설정하고 거부는 하지 않는 02-1의 설계가 여기서 의미를 갖는다. 거부 여부는 `AuthorizationFilter`가 경로 규칙으로 판단하고, 실패 시 응답 생성은 예외 처리 핸들러가 맡는다. 관심사가 필터마다 나뉜다.
 
+</br>
+
 ## 2. 인가 규칙의 평가 순서
 
 `authorizeHttpRequests`의 경로 규칙은 **위에서 아래로** 평가된다. 처음 매칭되는 규칙이 적용되고 뒤 규칙은 검사하지 않는다. 따라서 규칙은 구체적인 것부터 일반적인 것 순으로 놓는다. 넓은 규칙을 위에 두면 아래의 좁은 규칙이 도달하지 못한다.
@@ -76,6 +82,8 @@ sequenceDiagram
 
 ERROR 디스패치도 다룬다. 필터 체인이 만든 401/403 응답은 서블릿 컨테이너 입장에서 에러 상태이고, 컨테이너는 이를 처리하려 요청을 내부 에러 페이지 경로로 다시 디스패치한다. 이 재디스패치도 필터 체인을 다시 타므로, 인가 규칙에 걸려 다시 막히면 응답이 꼬인다. 그래서 `DispatcherType.ERROR` 요청은 규칙 최상단에서 허용해 에러 응답이 온전히 도달하게 한다.
 
+</br>
+
 ## 3. CORS가 Security 체인에서 처리되는 위치
 
 CORS(Cross-Origin Resource Sharing)는 브라우저가 다른 출처(origin)의 리소스에 접근할 때 서버가 명시적으로 허용해야 하는 정책이다. 허용되지 않은 출처의 요청은 브라우저가 차단한다.
@@ -83,6 +91,8 @@ CORS(Cross-Origin Resource Sharing)는 브라우저가 다른 출처(origin)의 
 Security 체인에서 CORS는 인가보다 앞에서 처리된다. 브라우저는 실제 요청 전에 `OPTIONS` 메서드로 사전 요청(preflight)을 보내 허용 여부를 확인하는데, 이 요청은 인증 토큰을 싣지 않는다. CORS 처리가 인가 뒤에 있으면 인증 없는 preflight가 인가 단계에서 막혀 CORS 응답 헤더를 받지 못한다. `HttpSecurity`에 CORS를 등록하면 전용 `CorsFilter`가 인가 필터보다 앞에 배치되어 preflight를 먼저 처리한다.
 
 허용 정책은 `CorsConfigurationSource` 빈 하나에 모으고, 허용 출처 목록만 `application.yml`에서 주입받는다. Part 03의 WebSocket Origin 제한도 같은 출처 목록을 참조하므로, 출처 정보를 단일 소스로 둔다.
+
+</br>
 
 ## 4. 401과 403의 처리 경로
 
@@ -96,6 +106,8 @@ Security 체인에서 CORS는 인가보다 앞에서 처리된다. 브라우저�
 두 경우 모두 응답 본문은 Part 01의 표준 에러 형식을 따른다. `ErrorResponseWriter`가 `ErrorCode`를 받아 상태 코드·JSON 본문·`X-Request-ID`를 채우므로, EntryPoint와 AccessDeniedHandler는 적절한 `CommonErrorCode`를 골라 넘기기만 한다.
 
 401 안에서도 만료와 무효를 나눈다. EntryPoint는 02-1의 `JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE` 표시 유무를 보고, 있으면 `TOKEN_EXPIRED`, 없으면 `UNAUTHORIZED`를 쓴다. 필터가 남긴 만료 표시가 여기서 소비되어, 클라이언트는 재발급이 필요한 만료와 재로그인이 필요한 무효를 응답 코드로 구분받는다.
+
+</br>
 
 ## 5. 요구사항 정의
 
@@ -116,6 +128,8 @@ Security 체인에서 CORS는 인가보다 앞에서 처리된다. 브라우저�
 - (4-4) EntryPoint·AccessDeniedHandler를 예외 처리에 배선.
 - (4-5) `JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 삽입.
 - (4-6) `PasswordEncoder` 빈 제공.
+
+</br>
 
 ## 6. 구현
 
@@ -349,6 +363,8 @@ public class SecurityConfig {
 - `addFilterBefore(new JwtAuthenticationFilter(...), UsernamePasswordAuthenticationFilter.class)` — 02-1의 필터를 표준 인증 필터 앞에 삽입한다. 요구사항 (4-5).
 
 `JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 두는 이유는, JWT로 이미 인증을 마친 요청이 폼 로그인 필터의 처리 대상이 되지 않게 하기 위해서다. JWT 필터가 먼저 `SecurityContext`를 채우면 뒤의 인가 필터가 그 인증 정보를 그대로 활용한다. 필터를 빈이 아니라 `new`로 생성해 삽입하는 것은 02-1에서 설명한 대로 배치 통제를 설정에 두기 위해서다. `JwtTokenProvider`는 메서드 파라미터로 주입받아 필터 생성에 넘긴다.
+
+</br>
 
 ## 7. 확인
 
