@@ -35,7 +35,7 @@ flowchart LR
 
 ## 1. 조건부 빈으로 저장소를 토글하는 구조
 
-저장소 교체의 축은 `@ConditionalOnProperty` 다. 이 애너테이션은 지정한 설정 값이 특정 값일 때만 빈을 등록한다. 04-2 의 `RdbRefreshTokenStore` 는 이렇게 걸려 있었다.
+저장소 교체의 축은 `@ConditionalOnProperty` 다. 이 애노테이션은 지정한 설정 값이 특정 값일 때만 빈을 등록한다. 04-2 의 `RdbRefreshTokenStore` 는 이렇게 걸려 있었다.
 
 ```java
 @ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb", matchIfMissing = true)
@@ -275,7 +275,7 @@ Spring 이 제공하는 선택지는 세 갈래다.
 
 자동 구성이 주는 기본 `RedisTemplate<Object, Object>` 는 기본 직렬화가 JDK 직렬화라, 키·값이 사람이 읽을 수 없는 불투명한 바이너리로 저장된다. 값을 눈으로 확인하기 어렵고 클래스 구조가 바뀌면 역직렬화가 깨지기 쉬워 이 템플릿에는 부적합하다. 그래서 이 프로젝트는 자동 구성을 끄고(6절) 필요한 템플릿을 직접 정의한다.
 
-객체를 그대로 다루려면 값 직렬화를 JSON 으로 바꾼 `RedisTemplate<String, Object>` 를 직접 정의한다. 키는 `StringRedisSerializer` 로 읽히는 문자열로 두고, 값은 `GenericJackson2JsonRedisSerializer` 로 JSON 으로 직렬화한다. DTO 를 그대로 넣으면 JSON 으로 저장되고, 읽을 때 원래 타입으로 복원된다 — `GenericJackson2` 는 JSON 에 타입 정보를 함께 심어 두어 어떤 클래스로 되돌릴지 안다. 아무 설정 없이 쓰면 이 serializer 는 자신만의 내부 ObjectMapper 를 써서, 웹 응답 직렬화에 쓰는 매퍼를 건드리지 않는다.
+객체를 그대로 다루려면 값 직렬화를 JSON 으로 바꾼 `RedisTemplate<String, Object>` 를 직접 정의한다. 키는 `StringRedisSerializer` 로 읽히는 문자열로 두고, 값은 `GenericJackson2JsonRedisSerializer` 로 JSON 으로 직렬화한다. DTO 를 그대로 넣으면 JSON 으로 저장되고, 읽을 때 원래 타입으로 복원된다 — `GenericJackson2` 는 JSON 에 타입 정보를 함께 담아 두어 어떤 클래스로 되돌릴지 안다. 아무 설정 없이 쓰면 이 serializer 는 자신만의 내부 ObjectMapper 를 써서, 웹 응답 직렬화에 쓰는 매퍼를 건드리지 않는다.
 
 ### `config/RedisConfig.java`
 

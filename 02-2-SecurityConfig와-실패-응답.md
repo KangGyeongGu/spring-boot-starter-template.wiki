@@ -1,6 +1,6 @@
 ## INTRO
 
-02-1에서 토큰을 발급·검증하는 `JwtTokenProvider`와, 매 요청의 헤더를 읽어 인증 정보를 세우는 `JwtAuthenticationFilter`를 만들었다. 필터는 만료 토큰을 request attribute로 표시만 하고 응답을 직접 만들지 않은 채 남겨 두었다. 그 표시를 읽어 실제 401/403 응답을 내려주는 지점이 아직 없기 때문이다.
+02-1에서 토큰을 발급·검증하는 `JwtTokenProvider`와, 매 요청의 헤더를 읽어 인증 정보를 설정하는 `JwtAuthenticationFilter`를 만들었다. 필터는 만료 토큰을 request attribute로 표시만 하고 응답을 직접 만들지 않은 채 남겨 두었다. 그 표시를 읽어 실제 401/403 응답을 내려주는 지점이 아직 없기 때문이다.
 
 이 문서는 그 조각들을 하나의 필터 체인으로 배선한다. 어떤 경로를 보호하고 어떤 경로를 열어 둘지 규칙을 세우고, CORS를 한 곳에서 정의하며, 인증 실패(401)와 인가 실패(403)를 각각 표준 JSON으로 응답하는 핸들러를 붙인다. 마지막 확인 절에서 단위 테스트와 통합 테스트로 지금까지 만든 인증 층 전체를 검증한다.
 
@@ -15,7 +15,7 @@ flowchart LR
   SEC -. 401·403 .-> FAIL[EntryPoint · AccessDenied]
   CTRL -. 예외 .-> GEH[GlobalExceptionHandler]
   WS([STOMP CONNECT]) --> WSAUTH[StompAuthChannelInterceptor]
-  WSAUTH --> WSEVT[StompEventPublisher · 서버발 이벤트]
+  WSAUTH --> WSEVT[StompEventPublisher · 서버 발신 이벤트]
   classDef now fill:#ffe08a,stroke:#d4a017,stroke-width:3px,color:#111;
   class FAIL now
 ```
@@ -56,7 +56,7 @@ sequenceDiagram
 
     C->>RID: 요청
     RID->>JWT: MDC 세팅 후 통과
-    JWT->>AUTHZ: 토큰 있으면 인증 세움(없으면 그냥 통과)
+    JWT->>AUTHZ: 토큰 있으면 인증 설정(없으면 그냥 통과)
     alt 경로 규칙 통과
         AUTHZ->>CTRL: 처리
         CTRL-->>C: 정상 응답
@@ -66,7 +66,7 @@ sequenceDiagram
     end
 ```
 
-`JwtAuthenticationFilter`가 인증만 세우고 거부는 하지 않는 02-1의 설계가 여기서 의미를 갖는다. 거부 여부는 `AuthorizationFilter`가 경로 규칙으로 판단하고, 실패 시 응답 생성은 예외 처리 핸들러가 맡는다. 관심사가 필터마다 나뉜다.
+`JwtAuthenticationFilter`가 인증만 설정하고 거부는 하지 않는 02-1의 설계가 여기서 의미를 갖는다. 거부 여부는 `AuthorizationFilter`가 경로 규칙으로 판단하고, 실패 시 응답 생성은 예외 처리 핸들러가 맡는다. 관심사가 필터마다 나뉜다.
 
 ## 2. 인가 규칙의 평가 순서
 
@@ -339,16 +339,16 @@ public class SecurityConfig {
 
 `corsConfigurationSource`: 3장의 CORS 정책을 코드로 옮긴 것. 허용 출처는 `corsProperties.allowedOrigins()`로 주입, `setAllowCredentials(true)`로 자격 증명 실은 교차 출처 요청 허용, `setExposedHeaders`로 `X-Request-ID`를 브라우저에 노출, `/api/**` 경로에만 등록. 요구사항 (4-2)의 소스 부분.
 
-`securityFilterChain`: 체인 본체. 등록 항목은 순서대로 다음과 같다.
+`securityFilterChain`: 체인 본체다. `HttpSecurity` 의 각 설정 메서드는 설정 객체를 받는 함수(람다)를 인자로 받는 DSL 이라, `session -> session.sessionCreationPolicy(...)` 는 "세션 설정 객체를 받아 정책을 지정한다"로 읽는다. `AbstractHttpConfigurer::disable` 은 그 함수 자리에 기존 메서드를 그대로 넘기는 메서드 참조다(01-3). 등록 항목은 순서대로 다음과 같다.
 
 - `cors(Customizer.withDefaults())` — 위에서 만든 `CorsConfigurationSource` 빈을 자동으로 찾아 CORS 필터를 켠다. 요구사항 (4-2).
 - `csrf(...::disable)` — CSRF를 끈다. 요구사항 (4-1)의 CSRF 부분.
 - `sessionManagement(... STATELESS)` — 세션을 만들지 않는다. 요구사항 (4-1)의 세션 부분.
-- `authorizeHttpRequests(...)` — 인가 규칙. 2장에서 설명한 순서 원칙대로, ERROR 디스패치를 먼저 허용하고, `/ws/**`(WebSocket 핸드셰이크 경로)와 `/api/v1/auth/**`를 열어 둔 뒤, `/api/v1/**`는 인증을 요구하고, 나머지는 `denyAll`로 막는다. `/api/v1/auth/**`를 여는 이유는 이 경로가 인증 모듈이 얹힐 자리이기 때문이다. 로그인·재발급처럼 토큰 없이 접근해야 하는 엔드포인트가 이 경로 아래 놓이므로 열어 둔다. 요구사항 (4-3).
+- `authorizeHttpRequests(...)` — 인가 규칙. 2장에서 설명한 순서 원칙대로, ERROR 디스패치를 먼저 허용하고, `/ws/**`(WebSocket 핸드셰이크 경로)와 `/api/v1/auth/**`를 열어 둔 뒤, `/api/v1/**`는 인증을 요구하고, 나머지는 `denyAll`로 막는다. `/api/v1/auth/**`를 여는 이유는 이 경로가 인증 모듈이 들어올 자리이기 때문이다. 로그인·재발급처럼 토큰 없이 접근해야 하는 엔드포인트가 이 경로 아래 놓이므로 열어 둔다. 요구사항 (4-3).
 - `exceptionHandling(...)` — 6.2·6.3에서 만든 EntryPoint와 AccessDeniedHandler를 배선한다. 요구사항 (4-4).
 - `addFilterBefore(new JwtAuthenticationFilter(...), UsernamePasswordAuthenticationFilter.class)` — 02-1의 필터를 표준 인증 필터 앞에 삽입한다. 요구사항 (4-5).
 
-`JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 두는 이유는, JWT로 이미 인증을 세운 요청이 폼 로그인 필터의 처리 대상이 되지 않게 하기 위해서다. JWT 필터가 먼저 `SecurityContext`를 채우면 뒤의 인가 필터가 그 인증 정보를 그대로 활용한다. 필터를 빈이 아니라 `new`로 생성해 삽입하는 것은 02-1에서 설명한 대로 배치 통제를 설정에 두기 위해서다. `JwtTokenProvider`는 메서드 파라미터로 주입받아 필터 생성에 넘긴다.
+`JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 두는 이유는, JWT로 이미 인증을 마친 요청이 폼 로그인 필터의 처리 대상이 되지 않게 하기 위해서다. JWT 필터가 먼저 `SecurityContext`를 채우면 뒤의 인가 필터가 그 인증 정보를 그대로 활용한다. 필터를 빈이 아니라 `new`로 생성해 삽입하는 것은 02-1에서 설명한 대로 배치 통제를 설정에 두기 위해서다. `JwtTokenProvider`는 메서드 파라미터로 주입받아 필터 생성에 넘긴다.
 
 ## 7. 확인
 
@@ -456,7 +456,12 @@ class JwtTokenProviderTest {
 
 ### `security/SecurityIntegrationTest.java` (통합)
 
-필터 체인·인가 규칙·EntryPoint·AccessDeniedHandler의 협력은 실제 스프링 컨텍스트를 띄우고 HTTP 요청을 흘려 봐야 확인된다. 전체 컨텍스트를 올리는 통합 테스트 설정은 Part 01의 `IntegrationTestSupport`(`@SpringBootTest`·`@AutoConfigureMockMvc`·`@Tag("integration")`·`@ActiveProfiles("local")`를 묶은 추상 베이스)에 모여 있으므로, 이를 상속해 재사용한다. 이 테스트는 읽기 전용이라 베이스의 `DatabaseCleanup` 실행은 실질적으로 no-op이지만, 풀 컨텍스트 통합 테스트의 공통 아키타입을 그대로 공유하기 위해 같은 베이스를 상속한다.
+필터 체인·인가 규칙·EntryPoint·AccessDeniedHandler의 협력은 실제 스프링 컨텍스트를 띄우고 HTTP 요청을 흘려 봐야 확인된다. 전체 컨텍스트를 올리는 통합 테스트 설정은 Part 01의 `IntegrationTestSupport`(`@SpringBootTest`·`@AutoConfigureMockMvc`·`@Tag("integration")`·`@ActiveProfiles("local")`를 묶은 추상 베이스)에 모여 있으므로, 이를 상속해 재사용한다. 이 테스트는 읽기 전용이라 베이스의 `DatabaseCleanup` 실행은 실질적으로 no-op이지만, 풀 컨텍스트 통합 테스트의 공통 구성을 그대로 공유하기 위해 같은 베이스를 상속한다.
+
+> **🔧 MockMvc**
+> 서버를 실제 포트에 띄우지 않고 Spring MVC 의 요청 처리 경로를 그대로 태워 보는 테스트 도구다. `perform(get(...))` 으로 요청을 만들고, `andExpect(status().isOk())` 처럼 상태·헤더·본문 검증을 이어 붙인다. `jsonPath("$.error.code")` 는 응답 JSON 에서 경로로 값을 꺼내는 표현식이다. 필터 체인까지 포함해 돌므로 이 문서의 401/403 경로 검증에 맞는다.
+>
+> 📎 참고: [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
 
 ```java
 package com.A.B.security;
@@ -592,4 +597,4 @@ IDE 실행은 위임 방식에 주의한다. IntelliJ 는 클래스 옆 실행 �
 - Gradle 도구창의 `Tasks > verification > integrationTest` 로 실행한다.
 - `Settings > Build Tools > Gradle > Run tests using` 을 `IntelliJ IDEA` 로 바꾸면 태그 필터를 거치지 않아 클래스·메서드 단위 실행 버튼이 동작한다.
 
-이로써 스테이트리스 인증의 토대가 완성된다. 토큰의 발급·검증, 매 요청의 인증 필터, 경로별 인가 규칙, 401/403 실패 응답이 하나의 필터 체인으로 묶였고 단위·통합 테스트로 검증되었다. `/api/v1/auth/**`로 열어 둔 자리에 실제 인증 모듈을 얹는 것은 이 토대 위에서 진행된다.
+이로써 스테이트리스 인증의 토대가 완성된다. 토큰의 발급·검증, 매 요청의 인증 필터, 경로별 인가 규칙, 401/403 실패 응답이 하나의 필터 체인으로 묶였고 단위·통합 테스트로 검증되었다. `/api/v1/auth/**`로 열어 둔 자리에 실제 인증 모듈을 추가하는 것은 이 토대 위에서 진행된다.

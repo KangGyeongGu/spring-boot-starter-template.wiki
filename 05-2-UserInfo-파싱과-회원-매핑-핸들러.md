@@ -2,7 +2,7 @@
 
 05-1 에서 provider 를 등록하고 인가 요청을 쿠키로 왕복시키는 저장소까지 만들었다. 여기까지 오면 Spring Security 가 인가 코드를 access token 으로 교환한 뒤 provider 의 UserInfo 엔드포인트를 호출해 사용자 프로필 JSON 을 손에 쥔다.
 
-이 JSON 의 구조는 provider 마다 다르다. 이번 글은 서로 다른 응답을 하나의 공통 형태로 정규화하고, 그 결과를 자사 로그인과 같은 `Member` 허브로 합류시킨다. 발급한 JWT 를 URI fragment 로 프론트에 전달하는 성공 핸들러까지 마치고, 소셜 로그인 배선을 `SecurityConfig` 에 얹어 흐름을 완성한다.
+이 JSON 의 구조는 provider 마다 다르다. 이번 글은 서로 다른 응답을 하나의 공통 형태로 정규화하고, 그 결과를 자사 로그인과 같은 `Member` 허브로 모은다. 발급한 JWT 를 URI fragment 로 프론트에 전달하는 성공 핸들러까지 마치고, 소셜 로그인 배선을 `SecurityConfig` 에 추가해 흐름을 완성한다.
 
 **이 문서의 위치**
 
@@ -19,7 +19,7 @@ flowchart LR
   class SOCIAL,MEMBER now
 ```
 
-provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 합류시킨다.
+provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은다.
 
 ## 목차
 
@@ -380,7 +380,7 @@ record GithubUserInfo(GithubAttributes attributes) implements OAuth2UserInfo {
 
 ## 5. UserInfo 팩토리
 
-provider 종류에 따라 알맞은 `*UserInfo` 구현을 만드는 팩토리다. Spring 이 넘겨준 `Map<String, Object>` 를 `ObjectMapper.convertValue` 로 provider별 `*Attributes` record 로 변환하고, 그 record 를 `*UserInfo` 로 감싼다.
+provider 종류에 따라 알맞은 `*UserInfo` 구현을 만드는 팩토리다. Spring 이 넘겨준 `Map<String, Object>` 를 `ObjectMapper.convertValue` 로 provider별 `*Attributes` record 로 변환하고, 그 record 를 `*UserInfo` 로 감싼다. `convertValue` 는 01-3 에서 본 ObjectMapper 의 또 다른 용법으로, JSON 문자열 대신 Map 을 같은 매핑 규칙으로 객체에 바인딩한다.
 
 ### `modules/auth/oauth2/userinfo/OAuth2UserInfoFactory.java`
 
@@ -419,7 +419,7 @@ public class OAuth2UserInfoFactory {
 
 ## 6. 회원 매핑 서비스
 
-정규화된 `OAuth2UserInfo` 를 받아 `Member` 로 합류시키는 findOrCreate 다.
+정규화된 `OAuth2UserInfo` 를 받아 `Member` 로 잇는 findOrCreate 다.
 
 ### `modules/auth/oauth2/service/OAuth2MemberService.java`
 
@@ -671,7 +671,7 @@ public class OAuth2FailureHandler extends SimpleUrlAuthenticationFailureHandler 
 
 ## 9. SecurityConfig 배선
 
-지금까지 만든 소셜 컴포넌트를 필터 체인에 얹는다. Part 04 의 `SecurityConfig` 에 OAuth2 배선을 더한 형태이며, 이 수정으로 auth 브랜치의 `SecurityConfig` 가 최종 형태가 된다.
+지금까지 만든 소셜 컴포넌트를 필터 체인에 연결한다. Part 04 의 `SecurityConfig` 에 OAuth2 배선을 더한 형태이며, 이 수정으로 auth 브랜치의 `SecurityConfig` 가 최종 형태가 된다.
 
 ### `config/SecurityConfig.java` (수정)
 

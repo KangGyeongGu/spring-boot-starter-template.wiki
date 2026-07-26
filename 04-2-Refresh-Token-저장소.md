@@ -1,6 +1,6 @@
 ## INTRO
 
-04-1 에서 `RefreshToken` 엔터티를 만들 때 원문 대신 해시를 저장하고, `used_at` 컬럼으로 소비 여부를 표시하도록 스키마를 잡았다. 그 컬럼들이 왜 그런 모양인지는 저장 로직을 세우면서 드러난다.
+04-1 에서 `RefreshToken` 엔티티를 만들 때 원문 대신 해시를 저장하고, `used_at` 컬럼으로 소비 여부를 표시하도록 스키마를 잡았다. 그 컬럼들이 왜 그런 모양인지는 저장 로직을 만들면서 드러난다.
 
 이 문서는 Refresh Token 을 발급·저장·회전·폐기하는 저장소 계층을 만든다. Access Token 은 짧게 살고 스테이트리스로 검증되지만, Refresh Token 은 오래 살면서 서버가 상태를 쥐고 있어야 하는 물건이다. 탈취되면 장기 세션이 통째로 넘어가므로, 저장 방식과 회전 규칙이 곧 이 시스템의 보안 수준을 정한다.
 
@@ -59,7 +59,7 @@ Refresh Token 원문을 그대로 저장하면 DB 유출 시 모든 장기 세�
 
 ### 회전(rotation)
 
-Refresh Token 을 한 번 쓸 때마다 새 것으로 교체하고 옛것을 폐기한다. 각 토큰의 수명을 "다음 재발급까지"로 짧혀 탈취 토큰의 유효 창을 좁힌다.
+Refresh Token 을 한 번 쓸 때마다 새 것으로 교체하고 옛것을 폐기한다. 각 토큰의 실질 수명이 "다음 재발급까지"로 줄어, 탈취된 토큰이 쓰일 수 있는 시간 창이 좁아진다.
 
 핵심은 **원자적 1회 소비**다. 하나의 Refresh Token 은 정확히 한 번만 새 토큰과 교환되어야 하며, 같은 토큰으로 동시에 두 요청이 들어와도 하나만 성공해야 한다.
 
@@ -464,7 +464,7 @@ REFRESH_TOKEN_STORE=rdb
 
 ### `support/RepositoryTestSupport.java`
 
-지속 계층 슬라이스 테스트의 공통 베이스. Part 01 의 `IntegrationTestSupport`(풀 컨텍스트 E2E)와 달리, 리포지토리 한 계층만 실 DB 에 붙여 검증하는 테스트가 이 클래스를 상속한다. 이번 테스트가 그 첫 사용처다.
+영속 계층 슬라이스 테스트의 공통 베이스. Part 01 의 `IntegrationTestSupport`(풀 컨텍스트 E2E)와 달리, 리포지토리 한 계층만 실 DB 에 붙여 검증하는 테스트가 이 클래스를 상속한다. 이번 테스트가 그 첫 사용처다.
 
 ```java
 package com.A.B.support;
@@ -603,4 +603,4 @@ class RefreshTokenRepositoryTest extends RepositoryTestSupport {
 
 `deleteByExpiresAtBefore_removesExpiredOnly`: 정리 스케줄러가 만료 행만 지움을 확인.
 
-이 테스트는 `./gradlew integrationTest` 로 실행하며, `DB_URL`·`DB_USERNAME`·`DB_PASSWORD` 를 `.env.local` 에 채운 뒤 돌린다. 저장소가 갖춰졌으니, 04-3 에서는 이 위에 가입·로그인·재발급·탈퇴로 이어지는 인증 서비스와 API 를 얹는다.
+이 테스트는 `./gradlew integrationTest` 로 실행하며, `DB_URL`·`DB_USERNAME`·`DB_PASSWORD` 를 `.env.local` 에 채운 뒤 돌린다. 저장소가 갖춰졌으니, 04-3 에서는 이 위에 가입·로그인·재발급·탈퇴로 이어지는 인증 서비스와 API 를 추가한다.

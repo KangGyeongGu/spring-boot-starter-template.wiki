@@ -4,7 +4,7 @@ Part 04 에서 자사 로그인을 완성했다. 아이디·비밀번호로 `Mem
 
 OAuth2 는 사용자의 비밀번호를 대신 받지 않고 자원 접근 권한만 위임받는 표준 프레임워크다(RFC 6749). 사용자는 provider(구글·카카오 등)에서 로그인하고, 우리 서버는 그 결과로 받은 인가 코드를 access token 으로 교환한다. 서버는 사용자의 provider 비밀번호를 보지 않는다. 이 access token 으로 provider 의 프로필(UserInfo)을 조회해 회원을 식별하는 것이 소셜 로그인이다.
 
-이 위임 방식이 OAuth2 인가 코드 그랜트(Authorization Code Grant)이며, Spring Security 는 `spring-security-oauth2-client` 로 흐름 대부분을 이미 구현해 둔다. 다만 이 템플릿은 세션을 쓰지 않는 스테이트리스 서버라, 표준 구현이 세션에 저장하는 인가 요청 상태를 다른 방식으로 왕복시켜야 한다. 이번 글은 OAuth2 흐름과 provider 등록, 인가 요청을 쿠키로 왕복시키는 저장소를 다룬다.
+이 위임 방식이 OAuth2 인가 코드 그랜트(Authorization Code Grant)이며, Spring Security 는 `spring-security-oauth2-client` 로 흐름 대부분을 이미 구현해 둔다. 문제는 이 템플릿이 세션 없는 스테이트리스 서버라는 점이다. 표준 구현은 인가 요청 상태를 세션에 저장하는데, 세션이 없으니 그 상태를 다른 방식으로 왕복시켜야 한다. 이번 글은 OAuth2 흐름과 provider 등록, 인가 요청을 쿠키로 왕복시키는 저장소를 다룬다.
 
 > 📎 참고
 > - [RFC 6749 — OAuth 2.0 Authorization Framework](https://datatracker.ietf.org/doc/html/rfc6749)
@@ -26,7 +26,7 @@ flowchart LR
   class SOCIAL now
 ```
 
-외부 provider 에게 인증을 위임하는 소셜 로그인 경로의 등록·인가요청 왕복을 세운다.
+외부 provider 에게 인증을 위임하는 소셜 로그인 경로의 등록·인가요청 왕복을 만든다.
 
 ## 목차
 
@@ -47,15 +47,15 @@ flowchart LR
 
 이 흐름은 두 번의 리다이렉트로 이루어진다. 첫 번째 `/oauth2/authorization/{provider}` 는 로그인 시작점으로, 서버가 인가 요청을 만들어 provider 로 보낸다. 두 번째 `/login/oauth2/code/{provider}` 는 콜백으로, provider 가 발급한 인가 코드를 들고 돌아오며 이 경로가 각 provider 콘솔에 등록하는 redirect URI 다.
 
-콜백에서 서버는 인가 코드를 access token 으로 교환하고(백채널), 그 토큰으로 provider 의 UserInfo 엔드포인트를 호출해 사용자 프로필을 얻는다. 이 프로필로 회원을 조회·생성하고 서비스의 JWT 를 발급한다. provider 인증의 결과는 언제나 `Member` 허브로 합류한다.
+콜백에서 서버는 인가 코드를 access token 으로 교환하고(백채널), 그 토큰으로 provider 의 UserInfo 엔드포인트를 호출해 사용자 프로필을 얻는다. 이 프로필로 회원을 조회·생성하고 서비스의 JWT 를 발급한다. provider 인증의 결과는 언제나 같은 `Member` 허브로 이어진다.
 
 `state` 파라미터는 CSRF 방지값이다. 서버가 인가 요청에 실어 보낸 `state` 가 콜백으로 그대로 돌아와야 유효한 흐름으로 인정한다. 이 `state` 를 포함한 인가 요청 상태를 첫 리다이렉트와 콜백 사이에 보관해야 하며, 이 지점이 스테이트리스 서버에서 문제가 된다(3장).
 
-이 추상 흐름 안에서 우리가 실제로 구현·확장하는 지점만 추리면 다음과 같다.
+이 흐름 전체를 우리가 다 만드는 것은 아니다. 어느 단계가 라이브러리 몫이고 어느 지점만 우리 코드가 개입하는지를 나누면 다음과 같다.
 
-![소셜 로그인 — 라이브러리 기본 파이프라인 속, 우리가 확장한 지점](asset/oauth2-three-lane.png)
+![OAuth2 전체 구현 흐름 — 클라이언트 · WAS · 라이브러리](asset/oauth2-three-lane.png)
 
-표준 파이프라인의 필터·엔드포인트·토큰 교환·UserInfo 조회는 `spring-security-oauth2-client` 가 제공하고, 우리는 표시된 확장점만 대체(`implements`)·확장(`extends`)·구성(빈)한다. 인가 요청 생성과 인가 코드→토큰 교환은 기본 구현을 그대로 쓴다. 각 확장점의 역할과 이번 Part 의 구현 범위는 다음 절에서 정리한다.
+가운데 파란 박스만 우리가 작성하며, 각 박스는 왼쪽 표준 단계의 확장점에 대체(`implements`)·확장(`extends`)·빈 구성으로 꽂힌다. 인가 요청 생성이나 인가 코드→토큰 교환처럼 파란 박스가 없는 단계는 기본 구현 그대로 돈다. 각 확장점의 역할 분담은 다음 절에서 정리한다.
 
 ## 2. spring-security-oauth2-client 의 역할 분담
 
@@ -459,7 +459,7 @@ public class OAuth2ClientRegistrationConfig {
 
 `REDIRECT_URI` 의 `{baseUrl}`·`{registrationId}`: Spring Security 가 요청 시점에 치환하는 플레이스홀더로, `http://localhost:8080/login/oauth2/code/kakao` 가 된다. Google·GitHub 은 `CommonOAuth2Provider` 가 동일 템플릿을 이미 지정한다.
 
-`addIfConfigured`: client-id 가 비어 있는 provider 를 건너뛴다. 사용할 provider 만 채우면 나머지는 skip 되고, 값이 없는 provider 때문에 기동이 실패하지 않는다.
+`addIfConfigured`: client-id 가 비어 있는 provider 를 건너뛴다. 사용할 provider 만 채우면 나머지는 skip 되고, 값이 없는 provider 때문에 기동이 실패하지 않는다. 세 번째 인자의 `Function<Provider, ClientRegistration>` 은 "Provider 를 받아 ClientRegistration 을 돌려주는 함수" 타입이고, `this::googleRegistration` 은 그 자리에 넘긴 메서드 참조다(01-3). provider 별 생성 메서드를 값처럼 넘겨, 등록 절차 한 벌을 네 provider 가 공유한다.
 
 `IllegalStateException`: 활성화됐는데 등록된 provider 가 하나도 없으면 설정 실수이므로 기동을 멈춘다.
 
@@ -646,4 +646,4 @@ public class HttpCookieOAuth2AuthorizationRequestRepository
 
 `maxAge`: 짧은 왕복에만 필요하므로 180초로 두고, `removeAuthorizationRequest` 또는 `saveAuthorizationRequest(null, ...)` 에서 `maxAge=0` 쿠키로 즉시 지운다.
 
-이 저장소와 `ClientRegistrationRepository` 는 05-2 에서 `SecurityConfig` 의 `oauth2Login` 블록에 배선된다. 다음 글에서는 콜백 이후 UserInfo 를 파싱해 `Member` 허브로 합류시킨다.
+이 저장소와 `ClientRegistrationRepository` 는 05-2 에서 `SecurityConfig` 의 `oauth2Login` 블록에 배선된다. 다음 글에서는 콜백 이후 UserInfo 를 파싱해 `Member` 허브로 모은다.
