@@ -100,7 +100,7 @@ flowchart LR
 
 이 문서에서 만드는 것은 다음과 같다.
 
-(1) `spring-security-oauth2-client` 의존성과 소셜 로그인 설정 키(`app.oauth2`·`app.auth.social`)를 `application.yml`·`.env.example` 에 추가한다.
+(1) `spring-security-oauth2-client` 의존성과 소셜 로그인 설정 키(`app.oauth2`·`app.auth.social`)를 `application.yaml`·`.env.example` 에 추가한다.
 
 (2) 성공·실패 리다이렉트 URL 과 provider별 client-id/secret 을 담는 `OAuth2Properties` 를 정의한다.
 
@@ -207,20 +207,19 @@ tasks.register('integrationTest', Test) {
 
 `spring-boot-starter-oauth2-client`: OAuth2 클라이언트 필터·엔드포인트·`ClientRegistration` API 를 제공한다.
 
-### `application.yml` (수정)
+### `application.yaml` (수정)
 
 ```yaml
 spring:
   application:
-    name: spring-template
+    name: spring-boot-starter-template
 
   profiles:
     default: local
 
-  # 환경별 설정은 각 application-{env}.yml 이 자기 .env.{env} 를 import 한다(local↔.env.local, prod↔.env.prod).
 
   lifecycle:
-    timeout-per-shutdown-phase: 20s
+    timeout-per-shutdown-phase: 30s
 
   datasource:
     url: ${DB_URL}
@@ -254,7 +253,6 @@ app:
     store: ${REFRESH_TOKEN_STORE}
     cookie:
       name: refresh_token
-      # reissue/logout에만 쿠키가 실리도록 auth 경로로 좁힌다
       path: /api/v1/auth
   oauth2:
     success-redirect-uri: ${OAUTH2_SUCCESS_REDIRECT_URI}

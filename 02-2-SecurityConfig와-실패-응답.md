@@ -80,6 +80,22 @@ sequenceDiagram
 
 이 템플릿은 허용·인증 대상을 명시한 뒤 나머지 모든 요청을 `denyAll`로 막는 화이트리스트 방식을 쓴다. 새 경로를 열려면 규칙을 추가해야 하고, 규칙을 누락한 경로는 자동으로 닫힌다. 기본값이 "명시하지 않으면 닫힌다"이므로 보호되지 않은 채 노출되는 경로가 생기지 않는다.
 
+### 기능이 소유하는 인가 규칙
+
+허용 규칙 중에는 특정 기능에 속하는 것들이 있다. 예를 들어 WebSocket 핸드셰이크 경로나 소셜 로그인 콜백 경로의 허용은 그 기능의 사정이지 중앙 보안 설정의 사정이 아니다. 이런 규칙을 중앙에 직접 쓰면 두 문제가 생긴다. 중앙 설정이 기능 클래스를 알게 되어 기능을 지울 때 중앙도 고쳐야 하고, 기능 토글을 꺼도 그 기능의 경로 허용은 남는다.
+
+그래서 기여 방식을 쓴다. 중앙은 인터페이스 `HttpSecurityCustomizer` 를 정의하고 그 구현 빈 목록을 주입받아 적용만 한다. 각 기능은 자기 패키지에 구현을 두고 자기 경로의 규칙을 스스로 등록한다. 기능을 지우면 구현 빈이 사라져 규칙도 함께 사라지고, 토글이 꺼지면 조건부 빈이라 규칙도 꺼진다. 중앙 설정은 어떤 기능 클래스도 참조하지 않는다.
+
+평가 순서 원칙과 결합하면 등록은 세 구간이 된다.
+
+| 구간 | 등록 주체 | 내용 |
+|---|---|---|
+| 기본 허용 | 중앙 | ERROR 디스패치 · 인증 모듈 진입 경로 등 좁은 허용 |
+| 기능 기여 | 각 기능의 `HttpSecurityCustomizer` | 자기 경로의 좁은 허용·로그인 방식 결선 |
+| 최종 잠금 | 중앙 | `/api/v1/**` 인증 요구 · `anyRequest().denyAll()` |
+
+좁은 예외들이 먼저, 넓은 잠금이 마지막이다. `anyRequest()` 뒤에는 어떤 matcher 도 추가할 수 없으므로(구성 시점 예외) 최종 잠금은 물리적으로도 마지막이어야 하고, 기여 구간이 그 앞에 놓인다. 기능 기여들끼리는 서로 다른 경로 프리픽스만 다루므로 적용 순서가 결과에 영향을 주지 않는다.
+
 ERROR 디스패치도 다룬다. 필터 체인이 만든 401/403 응답은 서블릿 컨테이너 입장에서 에러 상태이고, 컨테이너는 이를 처리하려 요청을 내부 에러 페이지 경로로 다시 디스패치한다. 이 재디스패치도 필터 체인을 다시 타므로, 인가 규칙에 걸려 다시 막히면 응답이 꼬인다. 그래서 `DispatcherType.ERROR` 요청은 규칙 최상단에서 허용해 에러 응답이 온전히 도달하게 한다.
 
 </br>
@@ -90,7 +106,7 @@ CORS(Cross-Origin Resource Sharing)는 브라우저가 다른 출처(origin)의 
 
 Security 체인에서 CORS는 인가보다 앞에서 처리된다. 브라우저는 실제 요청 전에 `OPTIONS` 메서드로 사전 요청(preflight)을 보내 허용 여부를 확인하는데, 이 요청은 인증 토큰을 싣지 않는다. CORS 처리가 인가 뒤에 있으면 인증 없는 preflight가 인가 단계에서 막혀 CORS 응답 헤더를 받지 못한다. `HttpSecurity`에 CORS를 등록하면 전용 `CorsFilter`가 인가 필터보다 앞에 배치되어 preflight를 먼저 처리한다.
 
-허용 정책은 `CorsConfigurationSource` 빈 하나에 모으고, 허용 출처 목록만 `application.yml`에서 주입받는다. Part 03의 WebSocket Origin 제한도 같은 출처 목록을 참조하므로, 출처 정보를 단일 소스로 둔다.
+허용 정책은 `CorsConfigurationSource` 빈 하나에 모으고, 허용 출처 목록만 `application.yaml`에서 주입받는다. Part 03의 WebSocket Origin 제한도 같은 출처 목록을 참조하므로, 출처 정보를 단일 소스로 둔다.
 
 </br>
 
@@ -121,13 +137,15 @@ Security 체인에서 CORS는 인가보다 앞에서 처리된다. 브라우저�
 (3) 인가 실패(403) 응답을 만드는 `AccessDeniedHandlerImpl`.
 - (3-1) `ACCESS_DENIED` 코드로 응답한다.
 
-(4) 이상을 하나로 묶는 `SecurityConfig`.
-- (4-1) 세션 정책 `STATELESS`, CSRF 비활성화.
-- (4-2) CORS 설정 소스와 이를 참조하는 CORS 활성화.
-- (4-3) ERROR 디스패치 허용 · `/api/v1/auth/**` 등 열린 경로 · `/api/v1/**` 인증 필요 · 나머지 `denyAll`.
-- (4-4) EntryPoint·AccessDeniedHandler를 예외 처리에 배선.
-- (4-5) `JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 삽입.
-- (4-6) `PasswordEncoder` 빈 제공.
+(4) 기능이 인가 규칙을 기여하는 확장점 `HttpSecurityCustomizer`.
+
+(5) 이상을 하나로 묶는 `SecurityConfig`.
+- (5-1) 세션 정책 `STATELESS`, CSRF 비활성화.
+- (5-2) CORS 설정 소스와 이를 참조하는 CORS 활성화.
+- (5-3) 기본 허용(ERROR 디스패치·`/api/v1/auth/**`) → 기여 빈 목록 적용 → 최종 잠금(`/api/v1/**` 인증 필요 · 나머지 `denyAll`)의 세 구간 등록.
+- (5-4) EntryPoint·AccessDeniedHandler를 예외 처리에 배선.
+- (5-5) `JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 삽입.
+- (5-6) `PasswordEncoder` 빈 제공.
 
 </br>
 
@@ -151,7 +169,7 @@ public record CorsProperties(
 }
 ```
 
-`application.yml`에서는 다음과 같이 주입된다.
+`application.yaml`에서는 다음과 같이 주입된다.
 
 ```yaml
 cors:
@@ -248,6 +266,25 @@ public class AccessDeniedHandlerImpl implements AccessDeniedHandler {
 
 `handle`: 인증은 됐으나 권한이 부족한 요청에서 Security가 호출. 만료 여부를 따질 필요가 없으므로 `ACCESS_DENIED` 하나로 응답한다. `ErrorResponseWriter`가 상태 코드를 403으로 세팅한다.
 
+### `common/security/HttpSecurityCustomizer.java`
+
+기능이 인가 규칙을 기여하는 확장점이다. 이 Part 에는 아직 구현이 없다. WebSocket·인증·소셜 로그인 기능이 각자의 Part 에서 자기 규칙을 구현으로 추가한다.
+
+```java
+package com.A.B.common.security;
+
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+
+public interface HttpSecurityCustomizer {
+
+    void customize(HttpSecurity httpSecurity) throws Exception;
+}
+```
+
+요구사항 (4)를 충족한다.
+
+`customize(httpSecurity)`: 구현 빈이 `HttpSecurity` 에 자기 규칙(경로 허용, 로그인 방식)을 등록한다. `HttpSecurity` 의 설정 메서드가 검사 예외를 던지므로 시그니처도 `throws Exception` 이다.
+
 ### `config/SecurityConfig.java`
 
 앞의 조각들과 02-1의 필터를 하나의 체인으로 묶는다. `CorsProperties`·EntryPoint·AccessDeniedHandler를 주입받으므로 마지막이다.
@@ -257,6 +294,7 @@ package com.A.B.config;
 
 import com.A.B.common.config.CorsProperties;
 import com.A.B.common.filter.JwtAuthenticationFilter;
+import com.A.B.common.security.HttpSecurityCustomizer;
 import com.A.B.common.security.JwtTokenProvider;
 import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
@@ -312,7 +350,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity httpSecurity,
-            JwtTokenProvider jwtTokenProvider
+            JwtTokenProvider jwtTokenProvider,
+            List<HttpSecurityCustomizer> httpSecurityCustomizers
     ) throws Exception {
         httpSecurity
                 .cors(Customizer.withDefaults())
@@ -323,8 +362,15 @@ public class SecurityConfig {
 
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/ws/**").permitAll()
                         .requestMatchers("/api/v1/auth/**").permitAll()
+                );
+
+        for (HttpSecurityCustomizer customizer : httpSecurityCustomizers) {
+            customizer.customize(httpSecurity);
+        }
+
+        httpSecurity
+                .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/**").authenticated()
                         .anyRequest().denyAll()
                 )
@@ -341,7 +387,7 @@ public class SecurityConfig {
 }
 ```
 
-요구사항 (4)를 충족한다.
+요구사항 (5)를 충족한다.
 
 `@EnableWebSecurity`: Spring Security 웹 보안 설정 활성화.
 
@@ -349,18 +395,20 @@ public class SecurityConfig {
 
 `@RequiredArgsConstructor`: `final` 필드 주입 생성자 생성.
 
-`passwordEncoder`: `createDelegatingPasswordEncoder()`로 위임형 인코더 생성. `{bcrypt}...` 접두사로 알고리즘을 식별하므로 알고리즘을 바꿔도 기존 해시와 호환된다. 인증 모듈이 쓸 인코더를 미리 제공한다. 요구사항 (4-6).
+`passwordEncoder`: `createDelegatingPasswordEncoder()`로 위임형 인코더 생성. `{bcrypt}...` 접두사로 알고리즘을 식별하므로 알고리즘을 바꿔도 기존 해시와 호환된다. 인증 모듈이 쓸 인코더를 미리 제공한다. 요구사항 (5-6).
 
-`corsConfigurationSource`: 3장의 CORS 정책을 코드로 옮긴 것. 허용 출처는 `corsProperties.allowedOrigins()`로 주입, `setAllowCredentials(true)`로 자격 증명 실은 교차 출처 요청 허용, `setExposedHeaders`로 `X-Request-ID`를 브라우저에 노출, `/api/**` 경로에만 등록. 요구사항 (4-2)의 소스 부분.
+`corsConfigurationSource`: 3장의 CORS 정책을 코드로 옮긴 것. 허용 출처는 `corsProperties.allowedOrigins()`로 주입, `setAllowCredentials(true)`로 자격 증명 실은 교차 출처 요청 허용, `setExposedHeaders`로 `X-Request-ID`를 브라우저에 노출, `/api/**` 경로에만 등록. 요구사항 (5-2)의 소스 부분.
 
 `securityFilterChain`: 체인 본체다. `HttpSecurity` 의 각 설정 메서드는 설정 객체를 받는 함수(람다)를 인자로 받는 DSL 이라, `session -> session.sessionCreationPolicy(...)` 는 "세션 설정 객체를 받아 정책을 지정한다"로 읽는다. `AbstractHttpConfigurer::disable` 은 그 함수 자리에 기존 메서드를 그대로 넘기는 메서드 참조다(01-3). 등록 항목은 순서대로 다음과 같다.
 
-- `cors(Customizer.withDefaults())` — 위에서 만든 `CorsConfigurationSource` 빈을 자동으로 찾아 CORS 필터를 켠다. 요구사항 (4-2).
-- `csrf(...::disable)` — CSRF를 끈다. 요구사항 (4-1)의 CSRF 부분.
-- `sessionManagement(... STATELESS)` — 세션을 만들지 않는다. 요구사항 (4-1)의 세션 부분.
-- `authorizeHttpRequests(...)` — 인가 규칙. 2장에서 설명한 순서 원칙대로, ERROR 디스패치를 먼저 허용하고, `/ws/**`(WebSocket 핸드셰이크 경로)와 `/api/v1/auth/**`를 열어 둔 뒤, `/api/v1/**`는 인증을 요구하고, 나머지는 `denyAll`로 막는다. `/api/v1/auth/**`를 여는 이유는 이 경로가 인증 모듈이 들어올 자리이기 때문이다. 로그인·재발급처럼 토큰 없이 접근해야 하는 엔드포인트가 이 경로 아래 놓이므로 열어 둔다. 요구사항 (4-3).
-- `exceptionHandling(...)` — 6.2·6.3에서 만든 EntryPoint와 AccessDeniedHandler를 배선한다. 요구사항 (4-4).
-- `addFilterBefore(new JwtAuthenticationFilter(...), UsernamePasswordAuthenticationFilter.class)` — 02-1의 필터를 표준 인증 필터 앞에 삽입한다. 요구사항 (4-5).
+- `cors(Customizer.withDefaults())`: 위에서 만든 `CorsConfigurationSource` 빈을 자동으로 찾아 CORS 필터를 켠다. 요구사항 (5-2).
+- `csrf(...::disable)`: CSRF를 끈다. 요구사항 (5-1)의 CSRF 부분.
+- `sessionManagement(... STATELESS)`: 세션을 만들지 않는다. 요구사항 (5-1)의 세션 부분.
+- 첫 `authorizeHttpRequests(...)`: 기본 허용 구간. ERROR 디스패치와 `/api/v1/auth/**`를 허용한다. `/api/v1/auth/**`를 여는 이유는 이 경로가 인증 모듈이 들어올 자리이기 때문이다. 로그인·재발급처럼 토큰 없이 접근해야 하는 엔드포인트가 이 경로 아래 놓이므로 열어 둔다.
+- `for (HttpSecurityCustomizer ...)`: 기능 기여 구간. `List` 주입은 구현 빈이 하나도 없으면 빈 목록이 되므로, 아직 구현이 없는 이 Part 에서도 그대로 동작한다. 이후 Part 의 기능들이 여기로 자기 규칙을 싣는다.
+- 두 번째 `authorizeHttpRequests(...)`: 최종 잠금 구간. `/api/v1/**`는 인증을 요구하고, 나머지는 `denyAll`로 막는다. 2장의 세 구간이 완성된다. 요구사항 (5-3).
+- `exceptionHandling(...)`: 6.2·6.3에서 만든 EntryPoint와 AccessDeniedHandler를 배선한다. 요구사항 (5-4).
+- `addFilterBefore(new JwtAuthenticationFilter(...), UsernamePasswordAuthenticationFilter.class)`: 02-1의 필터를 표준 인증 필터 앞에 삽입한다. 요구사항 (5-5).
 
 `JwtAuthenticationFilter`를 `UsernamePasswordAuthenticationFilter` 앞에 두는 이유는, JWT로 이미 인증을 마친 요청이 폼 로그인 필터의 처리 대상이 되지 않게 하기 위해서다. JWT 필터가 먼저 `SecurityContext`를 채우면 뒤의 인가 필터가 그 인증 정보를 그대로 활용한다. 필터를 빈이 아니라 `new`로 생성해 삽입하는 것은 02-1에서 설명한 대로 배치 통제를 설정에 두기 위해서다. `JwtTokenProvider`는 메서드 파라미터로 주입받아 필터 생성에 넘긴다.
 
@@ -474,10 +522,8 @@ class JwtTokenProviderTest {
 
 필터 체인·인가 규칙·EntryPoint·AccessDeniedHandler의 협력은 실제 스프링 컨텍스트를 띄우고 HTTP 요청을 흘려 봐야 확인된다. 전체 컨텍스트를 올리는 통합 테스트 설정은 Part 01의 `IntegrationTestSupport`(`@SpringBootTest`·`@AutoConfigureMockMvc`·`@Tag("integration")`·`@ActiveProfiles("local")`를 묶은 추상 베이스)에 모여 있으므로, 이를 상속해 재사용한다. 이 테스트는 읽기 전용이라 베이스의 `DatabaseCleanup` 실행은 실질적으로 no-op이지만, 풀 컨텍스트 통합 테스트의 공통 구성을 그대로 공유하기 위해 같은 베이스를 상속한다.
 
-> **🔧 MockMvc**
+> **🔧 [MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)**
 > 서버를 실제 포트에 띄우지 않고 Spring MVC 의 요청 처리 경로를 그대로 태워 보는 테스트 도구다. `perform(get(...))` 으로 요청을 만들고, `andExpect(status().isOk())` 처럼 상태·헤더·본문 검증을 이어 붙인다. `jsonPath("$.error.code")` 는 응답 JSON 에서 경로로 값을 꺼내는 표현식이다. 필터 체인까지 포함해 돌므로 이 문서의 401/403 경로 검증에 맞는다.
->
-> 📎 참고: [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
 
 ```java
 package com.A.B.security;

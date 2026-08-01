@@ -123,6 +123,8 @@ CONNECT 단계에서 던지는 예외는 연결을 거부한다. 이 예외는 `
 
 (5) `app.websocket.enabled` 토글로 위 구성 전체를 켜고 끌 수 있게 한다.
 
+(6) `/ws/**` 핸드셰이크 경로의 허용 규칙을 02-2 의 `HttpSecurityCustomizer` 구현으로 기여한다. 토글이 꺼지면 경로 허용도 함께 사라진다.
+
 </br>
 
 ## 4. StompAuthChannelInterceptor
@@ -156,7 +158,7 @@ import java.util.List;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true")
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final String BEARER_PREFIX = "Bearer ";
@@ -227,7 +229,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
 `requireAuthenticated`: SUBSCRIBE/SEND 는 CONNECT 에서 저장한 인증이 세션에 있는지만 확인하고, 없으면 거부한다. destination 별 인가가 필요하면 이 지점에 규칙을 더한다.
 
-`@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true", matchIfMissing = true)`: `app.websocket.enabled` 가 `true` 이거나 값이 없을 때(`matchIfMissing = true`) 빈을 등록한다. WebSocket 관련 빈 전체에 같은 조건을 걸어 토글 한 값으로 묶음을 켜고 끈다(6절).
+`@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true")`: `app.websocket.enabled` 가 명시적으로 `true` 일 때만 빈을 등록한다. WebSocket 관련 빈 전체에 같은 조건을 걸어 토글 한 값으로 묶음을 켜고 끈다(6절).
 
 </br>
 
@@ -250,7 +252,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.messaging.StompSubProtocolErrorHandler;
 
 @Component
-@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true")
 public class StompErrorHandler extends StompSubProtocolErrorHandler {
 
     @Nullable
@@ -301,7 +303,7 @@ import org.springframework.web.socket.config.annotation.WebSocketTransportRegist
 @Configuration
 @EnableWebSocketMessageBroker
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true")
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final StompAuthChannelInterceptor stompAuthChannelInterceptor;
@@ -367,7 +369,37 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
 `configureWebSocketTransport`: 메시지 크기 한도(64KB)·전송 타임아웃(20초)·송신 버퍼 한도(512KB). 과도한 프레임이나 느린 클라이언트가 서버 자원을 잠식하지 못하게 하는 안전 한도다.
 
-세 클래스(`StompAuthChannelInterceptor`·`StompErrorHandler`·`WebSocketConfig`)에 같은 `@ConditionalOnProperty` 가 걸려, `app.websocket.enabled` 값 하나로 WebSocket 구성 전체가 함께 등록되거나 함께 빠진다. 이 값은 `application.yml` 의 키로 노출되며 `.env` 의 `WEBSOCKET_ENABLED` 로 주입한다.
+### `websocket/security/WebSocketSecurityCustomizer.java`
+
+STOMP 핸드셰이크는 `/ws` HTTP 요청으로 시작하므로, 이 경로가 Security 인가에서 허용되어야 한다. 02-2 에서 정한 대로 이 허용은 중앙 설정이 아니라 WebSocket 기능이 스스로 기여한다.
+
+```java
+package com.A.B.websocket.security;
+
+import com.A.B.common.security.HttpSecurityCustomizer;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.stereotype.Component;
+
+@Component
+@ConditionalOnProperty(name = "app.websocket.enabled", havingValue = "true")
+public class WebSocketSecurityCustomizer implements HttpSecurityCustomizer {
+
+    @Override
+    public void customize(HttpSecurity httpSecurity) throws Exception {
+        httpSecurity.authorizeHttpRequests(auth -> auth
+                .requestMatchers("/ws/**").permitAll());
+    }
+}
+```
+
+요구사항 (6)을 충족한다.
+
+`customize`: `/ws/**` 를 허용 규칙으로 등록한다. 02-2 의 체인에서 기능 기여 구간에 적용되므로 최종 잠금(`denyAll`)보다 앞선다.
+
+같은 토글 조건: 이 빈도 `app.websocket.enabled` 에 걸려 있어, WebSocket 을 끄면 핸드셰이크 경로 허용까지 함께 사라져 `/ws/**` 는 최종 잠금에 걸린다. 기능과 그 기능의 보안 예외가 항상 같이 움직인다.
+
+네 클래스(`StompAuthChannelInterceptor`·`StompErrorHandler`·`WebSocketConfig`·`WebSocketSecurityCustomizer`)에 같은 `@ConditionalOnProperty` 가 걸려, `app.websocket.enabled` 값 하나로 WebSocket 구성 전체가 함께 등록되거나 함께 빠진다. 이 값은 `application.yaml` 의 키로 노출되며 `.env` 의 `WEBSOCKET_ENABLED` 로 주입한다.
 
 ```yaml
 app:

@@ -33,7 +33,7 @@ provider 프로필을 파싱해 자사 경로와 같은 Member 허브로 모은�
 - [6. 회원 매핑 서비스](#6-회원-매핑-서비스)
 - [7. CustomOAuth2UserService](#7-customoauth2userservice)
 - [8. 성공·실패 핸들러](#8-성공실패-핸들러)
-- [9. SecurityConfig 배선](#9-securityconfig-배선)
+- [9. 보안 결선 기여](#9-보안-결선-기여)
 - [10. 확인](#10-확인)
 
 </br>
@@ -83,7 +83,7 @@ access token 을 쿼리스트링(`?accessToken=...`)이 아니라 URI fragment(`
 
 (5) 성공 시 access token 은 fragment, Refresh Token 은 쿠키로 전달하는 `OAuth2SuccessHandler` 와, 실패 시 실패 URL 로 리다이렉트하는 `OAuth2FailureHandler` 를 구현한다.
 
-(6) `SecurityConfig` 에 `oauth2Login` 배선을 추가하고 `/oauth2/**`·`/login/**` 을 permitAll 로 연다.
+(6) `oauth2Login` 배선과 `/oauth2/**`·`/login/**` 허용을 `HttpSecurityCustomizer` 구현으로 기여한다. `SecurityConfig` 는 수정하지 않는다.
 
 모든 소셜 컴포넌트는 `app.auth.social.enabled=true` 일 때만 로드된다.
 
@@ -689,140 +689,65 @@ public class OAuth2FailureHandler extends SimpleUrlAuthenticationFailureHandler 
 
 </br>
 
-## 9. SecurityConfig 배선
+## 9. 보안 결선 기여
 
-지금까지 만든 소셜 컴포넌트를 필터 체인에 연결한다. Part 04 의 `SecurityConfig` 에 OAuth2 배선을 더한 형태이며, 이 수정으로 auth 브랜치의 `SecurityConfig` 가 최종 형태가 된다.
+지금까지 만든 소셜 컴포넌트를 필터 체인에 연결한다. 중앙 `SecurityConfig` 는 수정하지 않는다. 02-2 에서 정한 대로, 소셜 로그인의 경로 허용과 `oauth2Login` 구성은 이 기능이 `HttpSecurityCustomizer` 구현으로 스스로 기여한다. 소셜 기능을 쓰지 않는 프로젝트가 이 패키지를 지워도 중앙 설정은 그대로 컴파일된다.
 
-### `config/SecurityConfig.java` (수정)
+### `modules/auth/oauth2/security/OAuth2SecurityCustomizer.java`
 
 ```java
-package com.A.B.config;
+package com.A.B.modules.auth.oauth2.security;
 
-import com.A.B.common.config.CorsProperties;
-import com.A.B.common.filter.JwtAuthenticationFilter;
-import com.A.B.common.security.JwtTokenProvider;
+import com.A.B.common.security.HttpSecurityCustomizer;
 import com.A.B.modules.auth.oauth2.handler.OAuth2FailureHandler;
 import com.A.B.modules.auth.oauth2.handler.OAuth2SuccessHandler;
 import com.A.B.modules.auth.oauth2.repository.HttpCookieOAuth2AuthorizationRequestRepository;
 import com.A.B.modules.auth.oauth2.service.CustomOAuth2UserService;
-import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.config.Customizer;
-import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
-import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.factory.PasswordEncoderFactories;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.CorsConfigurationSource;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.stereotype.Component;
 
-import java.util.List;
-
-@Configuration
-@EnableWebSecurity
-@EnableMethodSecurity
+@Component
 @RequiredArgsConstructor
-public class SecurityConfig {
+@ConditionalOnProperty(name = "app.auth.social.enabled", havingValue = "true")
+public class OAuth2SecurityCustomizer implements HttpSecurityCustomizer {
 
-    private final AuthenticationEntryPointImpl authenticationEntryPoint;
-    private final AccessDeniedHandlerImpl accessDeniedHandler;
-    private final CorsProperties corsProperties;
+    private final ObjectProvider<ClientRegistrationRepository> clientRegistrationRepository;
+    private final HttpCookieOAuth2AuthorizationRequestRepository authorizationRequestRepository;
+    private final CustomOAuth2UserService oAuth2UserService;
+    private final OAuth2SuccessHandler oAuth2SuccessHandler;
+    private final OAuth2FailureHandler oAuth2FailureHandler;
 
-    @Bean
-    public PasswordEncoder passwordEncoder() {
-        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
-    }
+    @Override
+    public void customize(HttpSecurity httpSecurity) throws Exception {
+        httpSecurity.authorizeHttpRequests(auth -> auth
+                .requestMatchers("/oauth2/**", "/login/**").permitAll());
 
-    @Bean
-    public AuthenticationManager authenticationManager(AuthenticationConfiguration configuration) throws Exception {
-        return configuration.getAuthenticationManager();
-    }
+        if (clientRegistrationRepository.getIfAvailable() == null) return;
 
-    @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
-        CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(corsProperties.allowedOrigins());
-        configuration.setAllowedMethods(List.of("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("*"));
-        configuration.setExposedHeaders(List.of("X-Request-ID"));
-        configuration.setAllowCredentials(true);
-        configuration.setMaxAge(3600L);
-
-        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/api/**", configuration);
-
-        return source;
-    }
-
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity httpSecurity,
-            JwtTokenProvider jwtTokenProvider,
-            ObjectProvider<ClientRegistrationRepository> clientRegistrationRepository,
-            ObjectProvider<HttpCookieOAuth2AuthorizationRequestRepository> authorizationRequestRepository,
-            ObjectProvider<CustomOAuth2UserService> oAuth2UserService,
-            ObjectProvider<OAuth2SuccessHandler> oAuth2SuccessHandler,
-            ObjectProvider<OAuth2FailureHandler> oAuth2FailureHandler
-    ) throws Exception {
-        httpSecurity
-                .cors(Customizer.withDefaults())
-
-                .csrf(AbstractHttpConfigurer::disable)
-
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-
-                .authorizeHttpRequests(auth -> auth
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/ws/**").permitAll()
-                        .requestMatchers("/api/v1/auth/**").permitAll()
-                        .requestMatchers("/oauth2/**", "/login/**").permitAll()
-                        .requestMatchers("/api/v1/**").authenticated()
-                        .anyRequest().denyAll()
-                )
-
-                .exceptionHandling(exception -> exception
-                        .authenticationEntryPoint(authenticationEntryPoint)
-                        .accessDeniedHandler(accessDeniedHandler)
-                )
-
-                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenProvider), UsernamePasswordAuthenticationFilter.class);
-
-        if (clientRegistrationRepository.getIfAvailable() != null) {
-            httpSecurity.oauth2Login(oauth2 -> oauth2
-                    .authorizationEndpoint(endpoint -> endpoint
-                            .authorizationRequestRepository(authorizationRequestRepository.getObject()))
-                    .userInfoEndpoint(userInfo -> userInfo
-                            .userService(oAuth2UserService.getObject()))
-                    .successHandler(oAuth2SuccessHandler.getObject())
-                    .failureHandler(oAuth2FailureHandler.getObject())
-            );
-        }
-
-        return httpSecurity.build();
+        httpSecurity.oauth2Login(oauth2 -> oauth2
+                .authorizationEndpoint(endpoint -> endpoint
+                        .authorizationRequestRepository(authorizationRequestRepository))
+                .userInfoEndpoint(userInfo -> userInfo
+                        .userService(oAuth2UserService))
+                .successHandler(oAuth2SuccessHandler)
+                .failureHandler(oAuth2FailureHandler));
     }
 }
 ```
 
 요구사항 (6) 을 충족한다.
 
-`ObjectProvider` 주입: 소셜 컴포넌트는 전부 `@ConditionalOnProperty` 라 꺼져 있으면 빈이 없다. `SecurityConfig` 는 항상 로드되므로 없는 빈을 필수 파라미터로 받으면 기동에 실패한다. `ObjectProvider` 로 감싸 지연 조회해 "있으면 쓰고 없으면 건너뛴다".
+`@ConditionalOnProperty(social.enabled)`: 다른 소셜 컴포넌트와 같은 토글이다. 꺼지면 이 기여 빈 자체가 없으므로 `/oauth2/**` 허용도 `oauth2Login` 도 등록되지 않는다.
 
-`clientRegistrationRepository.getIfAvailable() != null`: 소셜이 켜졌을 때만 `oauth2Login` 블록을 구성한다. 이 블록에서 05-1 의 쿠키 저장소, 이번 글의 `CustomOAuth2UserService`, 성공·실패 핸들러를 꽂는다. 켜졌을 때만 `getObject()` 를 호출한다.
+`ObjectProvider<ClientRegistrationRepository>`: 소셜이 켜져 있어도 provider 자격증명이 하나도 없으면 `ClientRegistrationRepository` 빈이 없다(05-1). 나머지 네 협력자는 같은 토글의 빈이라 직접 주입받고, 이 저장소만 지연 조회한다.
 
-`/oauth2/**`·`/login/**` permitAll: 로그인 시작·콜백 경로다. 인증을 요구하면 로그인 자체가 시작될 수 없다. 자사 로그인 경로(`/api/v1/auth/**`) 는 Part 04 에서 열어 뒀다.
+`customize`: 먼저 로그인 시작·콜백 경로(`/oauth2/**`·`/login/**`)를 허용한다. 인증을 요구하면 로그인 자체가 시작될 수 없다. 이어서 registrations 가 있을 때만 `oauth2Login` 블록을 구성해, 05-1 의 쿠키 저장소·이번 글의 `CustomOAuth2UserService`·성공·실패 핸들러를 꽂는다.
 
-이로써 05-1 의 등록·쿠키 저장소와 이번 글의 파서·매핑·핸들러가 하나의 필터 체인으로 이어져 소셜 로그인 흐름이 완성된다.
+이로써 05-1 의 등록·쿠키 저장소와 이번 글의 파서·매핑·핸들러가 기여 한 번으로 필터 체인에 이어져 소셜 로그인 흐름이 완성된다. 자사 로그인 경로는 04-3 의 customizer 들이 이미 소유하고 있다.
 
 </br>
 
@@ -1095,5 +1020,3 @@ class OAuth2ClientRegistrationConfigTest {
 ```
 
 `ApplicationContextRunner`: 실제 컨텍스트를 완전히 띄우지 않고 프로퍼티만 바꿔 가며 자동 구성 결과를 검증하는 슬라이스 도구다. `app.auth.social.enabled` 토글과 provider별 skip 규칙(05-1)을 컨텍스트 기동 없이 확인한다.
-
-이로써 Part 05 의 소셜 로그인 구현이 끝난다. 전체를 한 번에 검증하고 완성된 시스템을 이름으로 다시 조립하는 마무리는 05-3(전체 검증과 아키텍처 복기)에서 다룬다.

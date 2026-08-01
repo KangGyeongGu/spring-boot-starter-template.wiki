@@ -31,7 +31,7 @@ flowchart LR
 - [4. 요구사항 정의](#4-요구사항-정의)
 - [5. 의존성 추가](#5-의존성-추가)
 - [6. Redis 자동 구성 제외](#6-redis-자동-구성-제외)
-- [7. RedisConfig](#7-redisconfig)
+- [7. AuthRedis 구성](#7-authredis-구성)
 - [8. RedisRefreshTokenStore](#8-redisrefreshtokenstore)
 - [9. 설정 추가](#9-설정-추가)
 
@@ -42,7 +42,7 @@ flowchart LR
 저장소 교체의 축은 `@ConditionalOnProperty` 다. 이 애노테이션은 지정한 설정 값이 특정 값일 때만 빈을 등록한다. 04-2 의 `RdbRefreshTokenStore` 는 이렇게 걸려 있었다.
 
 ```java
-@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb")
 ```
 
 이제 만들 Redis 구현에는 같은 키에 다른 값을 건다.
@@ -51,9 +51,9 @@ flowchart LR
 @ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "redis")
 ```
 
-`app.refresh-token.store` 가 `rdb`(또는 없음)면 RDB 구현이, `redis` 면 Redis 구현이 컨텍스트에 뜬다. 둘은 배타적이라 `RefreshTokenStore` 빈은 어느 순간에도 정확히 하나만 존재한다. 상위 계층은 인터페이스 하나를 주입받으므로 어느 구현이 들어왔는지 알 필요가 없다.
+`app.refresh-token.store` 가 `rdb` 면 RDB 구현이, `redis` 면 Redis 구현이 컨텍스트에 뜬다. 값은 `.env` 로 반드시 주입한다. 둘은 배타적이라 `RefreshTokenStore` 빈은 어느 순간에도 정확히 하나만 존재한다. 상위 계층은 인터페이스 하나를 주입받으므로 어느 구현이 들어왔는지 알 필요가 없다.
 
-부속 컴포넌트도 같은 조건에 건다. RDB 저장소에만 필요한 만료 정리 스케줄러(`RefreshTokenScheduler`)와 Redis 저장소에만 필요한 연결·설정(`RedisConfig`)을 각각 조건에 걸어, 쓰이지 않는 저장소의 부속은 뜨지 않게 한다.
+부속 컴포넌트도 같은 조건에 건다. RDB 저장소에만 필요한 만료 정리 스케줄러(`RefreshTokenScheduler`)와 Redis 저장소에만 필요한 연결·설정(`AuthRedisConfig`)을 각각 조건에 걸어, 쓰이지 않는 저장소의 부속은 뜨지 않게 한다.
 
 ```mermaid
 flowchart TB
@@ -68,7 +68,7 @@ flowchart TB
 
     subgraph REDIS_ON["store=redis"]
         REDIS["RedisRefreshTokenStore"]
-        CFG["RedisConfig"]
+        CFG["AuthRedisConfig"]
     end
 
     IF -.->|"@ConditionalOnProperty rdb"| RDB
@@ -128,7 +128,7 @@ RDB 는 `used_at IS NULL` 조건부 UPDATE 로 경쟁을 걸렀다(04-2). Redis 
 
 (2) Redis 자동 구성을 껐다 켜지도록 기본 제외(`BApplication`).
 
-(3) `store=redis` 일 때만 Redis 연결과 템플릿을 구성하는 `RedisConfig`. 문자열 전용 템플릿과 함께, 이후 프로젝트가 객체를 캐싱할 때 쓸 JSON `RedisTemplate` 도 제공한다.
+(3) `store=redis` 일 때만 Redis 연결과 템플릿을 구성하는 `AuthRedis` 한 벌(한정자 애노테이션·프로퍼티·구성). 문자열 전용 템플릿과 함께, 이후 프로젝트가 객체를 캐싱할 때 쓸 JSON `RedisTemplate` 도 제공한다.
 
 (4) `RefreshTokenStore` 의 Redis 구현(`RedisRefreshTokenStore`). GETDEL 원자 소비와 tombstone 재사용 탐지를 담는다.
 
@@ -279,28 +279,56 @@ spring:
 
 </br>
 
-## 7. RedisConfig
+## 7. AuthRedis 구성
 
-### Redis 의 저장 단위와 직렬화
+Redis 연결·템플릿 빈은 용도 한정자 방식으로 만든다. 이 템플릿의 Redis 인스턴스는 인증 계열 휘발 데이터(refresh token, 이후 블랙리스트·로그인 시도 등이 합류할 수 있는 부류)를 담는 용도이므로 한정자 이름을 `AuthRedis` 로 둔다. 기본값(`@Primary`)은 두지 않는다. 기본값이 있으면 한정자를 빠뜨린 주입이 조용히 기본 인스턴스에 붙지만, 기본값이 없으면 파생 프로젝트가 두 번째 Redis 를 추가하는 순간 한정 없는 주입이 기동 시점에 즉시 실패해 드러난다.
 
-Redis 는 키-값 저장소이고, 키도 값도 실제 저장 단위는 바이트다. 자바 객체를 그대로 Redis 에 넣을 수는 없고, 객체를 바이트로 바꿔 저장하고 바이트를 다시 객체로 되돌려 읽어야 한다. 이 변환(직렬화·역직렬화)을 Spring 에서는 `RedisTemplate` 이 가진 serializer 가 맡는다. 따라서 **어떤 `RedisTemplate` 을 쓰느냐는 곧 어떤 직렬화를 쓰느냐**이며, 저장할 수 있는 데이터의 종류가 달라지는 것이 아니라 저장되는 바이트의 형태가 달라진다.
+한정자는 문자열(`@Qualifier("...")`)이 아니라 커스텀 애노테이션으로 만든다. 문자열은 오타가 기동 전까지 드러나지 않지만 애노테이션은 오타가 컴파일 오류다.
 
-Spring 이 제공하는 선택지는 세 갈래다.
-
-`StringRedisTemplate` 은 키와 값을 UTF-8 문자열로 직렬화한다. Redis 에는 사람이 그대로 읽을 수 있는 문자열로 들어가 `redis-cli` 로 값을 확인하거나 디버깅하기 쉽다. 문자열만 다루므로, 객체를 넣으려면 호출부에서 직접 JSON 문자열로 바꿔 넣어야 한다.
-
-자동 구성이 주는 기본 `RedisTemplate<Object, Object>` 는 기본 직렬화가 JDK 직렬화라, 키·값이 사람이 읽을 수 없는 불투명한 바이너리로 저장된다. 값을 눈으로 확인하기 어렵고 클래스 구조가 바뀌면 역직렬화가 깨지기 쉬워 이 템플릿에는 부적합하다. 그래서 이 프로젝트는 자동 구성을 끄고(6절) 필요한 템플릿을 직접 정의한다.
-
-객체를 그대로 다루려면 값 직렬화를 JSON 으로 바꾼 `RedisTemplate<String, Object>` 를 직접 정의한다. 키는 `StringRedisSerializer` 로 읽히는 문자열로 두고, 값은 `GenericJackson2JsonRedisSerializer` 로 JSON 으로 직렬화한다. DTO 를 그대로 넣으면 JSON 으로 저장되고, 읽을 때 원래 타입으로 복원된다 — `GenericJackson2` 는 JSON 에 타입 정보를 함께 담아 두어 어떤 클래스로 되돌릴지 안다. 아무 설정 없이 쓰면 이 serializer 는 자신만의 내부 ObjectMapper 를 써서, 웹 응답 직렬화에 쓰는 매퍼를 건드리지 않는다.
-
-### `config/RedisConfig.java`
-
-`store=redis` 일 때만 Redis 연결과 두 템플릿을 구성한다.
+### `config/AuthRedis.java`
 
 ```java
 package com.A.B.config;
 
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
+
+import java.lang.annotation.Retention;
+import java.lang.annotation.Target;
+
+import static java.lang.annotation.ElementType.*;
+import static java.lang.annotation.RetentionPolicy.*;
+
+@Qualifier
+@Retention(RUNTIME)
+@Target({FIELD, PARAMETER, METHOD, TYPE})
+public @interface AuthRedis {
+}
+```
+
+`@Qualifier` 메타 애노테이션: 이 선언으로 Spring 한정자로 동작한다. 본문 없는 마커이며 매칭은 오토와이어링에 내장되어 있다.
+
+### `config/AuthRedisProperties.java`
+
+```java
+package com.A.B.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "app.redis.auth")
+public record AuthRedisProperties(
+        String host,
+        int port
+) {
+}
+```
+
+`app.redis.auth.*`: 9절에서 추가하는 yaml 키에 바인딩된다. 접속 정보가 `@Value` 로 흩어지지 않고 인스턴스별 record 하나에 모인다.
+
+### `config/AuthRedisConfig.java`
+
+```java
+package com.A.B.config;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -314,23 +342,23 @@ import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 @Configuration
 @ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "redis")
-public class RedisConfig {
+public class AuthRedisConfig {
 
     @Bean
-    public RedisConnectionFactory redisConnectionFactory(
-            @Value("${REDIS_HOST}") String host,
-            @Value("${REDIS_PORT}") int port
-    ) {
-        return new LettuceConnectionFactory(new RedisStandaloneConfiguration(host, port));
+    @AuthRedis
+    public RedisConnectionFactory authRedisConnectionFactory(AuthRedisProperties properties) {
+        return new LettuceConnectionFactory(new RedisStandaloneConfiguration(properties.host(), properties.port()));
     }
 
     @Bean
-    public StringRedisTemplate stringRedisTemplate(RedisConnectionFactory connectionFactory) {
+    @AuthRedis
+    public StringRedisTemplate authStringRedisTemplate(@AuthRedis RedisConnectionFactory connectionFactory) {
         return new StringRedisTemplate(connectionFactory);
     }
 
     @Bean
-    public RedisTemplate<String, Object> redisTemplate(RedisConnectionFactory connectionFactory) {
+    @AuthRedis
+    public RedisTemplate<String, Object> authRedisTemplate(@AuthRedis RedisConnectionFactory connectionFactory) {
         StringRedisSerializer keySerializer = new StringRedisSerializer();
         GenericJackson2JsonRedisSerializer valueSerializer = new GenericJackson2JsonRedisSerializer();
 
@@ -346,15 +374,23 @@ public class RedisConfig {
 }
 ```
 
-요구사항 (3) 을 충족한다.
+요구사항의 Redis 연결 부분을 충족한다.
 
-`@ConditionalOnProperty(havingValue = "redis")`: 클래스 전체가 조건에 걸린다. `rdb` 환경에서는 로드되지 않아 연결도 템플릿 빈도 생기지 않는다. 6절에서 자동 구성을 껐으므로 Redis 연결의 유일한 출처가 이 설정이다.
+`@ConditionalOnProperty(store=redis)`: 현재 이 인스턴스의 유일한 소비자가 refresh token 저장소이므로 그 토글에 수명을 묶는다. 다른 인증 데이터가 합류하면 조건을 그에 맞게 넓힌다.
 
-`redisConnectionFactory`: Lettuce 로 지정 호스트·포트에 연결한다. 접속 정보는 `REDIS_HOST`·`REDIS_PORT` 환경변수로 주입한다.
+세 빈: 연결 팩토리, 문자열 템플릿, 객체 템플릿(키 String·값 JSON 직렬화)을 한 벌로 제공한다. 전부 `@AuthRedis` 가 붙고, 구성 내부의 팩토리 주입도 한정자로 지목한다. 파생 프로젝트가 다른 용도의 Redis 를 추가할 때는 같은 형태(애노테이션·프로퍼티·구성 한 벌)를 하나 더 만든다.
 
-`stringRedisTemplate`: 키·값을 문자열로 직렬화하는 템플릿. Refresh Token 저장소가 다루는 것은 해시 문자열과 회원 ID 문자열뿐이라 이 템플릿을 쓴다.
+### `lombok.config`
 
-`redisTemplate`: 키는 `StringRedisSerializer`(읽히는 문자열), 값은 `GenericJackson2JsonRedisSerializer`(JSON) 로 직렬화하는 객체 저장용 템플릿. Refresh Token 저장소는 이 빈을 쓰지 않는다 — 이 빈은 이후 프로젝트가 객체를 Redis 에 캐싱할 때 매번 다시 잡아야 하는 직렬화 설정을 스타터가 미리 제공하는 기본기다.
+프로젝트 루트에 둔다.
+
+```
+config.stopBubbling = true
+lombok.copyableAnnotations += org.springframework.beans.factory.annotation.Qualifier
+lombok.copyableAnnotations += com.A.B.config.AuthRedis
+```
+
+`copyableAnnotations`: `@RequiredArgsConstructor` 가 생성자를 만들 때 필드의 한정자 애노테이션을 생성자 매개변수로 복사하게 한다. Spring 은 생성자 매개변수의 한정자를 보고 주입하므로, 이 등록이 있어야 필드에 `@AuthRedis` 한 줄만 붙이는 방식이 성립한다. `com.A.B` 문자열은 IDE 패키지 리팩터링이 바꾸지 않으므로 프로젝트 전환 시 수기로 바꾼다.
 
 </br>
 
@@ -367,6 +403,7 @@ public class RedisConfig {
 ```java
 package com.A.B.modules.auth.token.store;
 
+import com.A.B.config.AuthRedis;
 import com.A.B.modules.auth.token.RefreshTokenHasher;
 import com.A.B.modules.auth.token.RefreshTokenStore;
 import lombok.RequiredArgsConstructor;
@@ -393,7 +430,7 @@ public class RedisRefreshTokenStore implements RefreshTokenStore {
     private static final String MEMBER_KEY_PREFIX = "refresh:member:";
     private static final String USED_KEY_PREFIX = "refresh:used:";
 
-    private final StringRedisTemplate stringRedisTemplate;
+    @AuthRedis private final StringRedisTemplate stringRedisTemplate;
 
     @Override
     public void save(String memberId, String rawToken, Instant expiresAt) {
@@ -495,6 +532,21 @@ public class RedisRefreshTokenStore implements RefreshTokenStore {
 
 ## 9. 설정 추가
 
+### `application.yaml` (수정)
+
+`AuthRedisProperties` 가 바인딩할 접속 키를 추가한다. 값은 `.env` 로 주입한다.
+
+```yaml
+app:
+
+  redis:
+    auth:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
+```
+
+이 키는 항상 바인딩되므로, RDB 저장소를 쓰는 구성에서도 `REDIS_HOST`/`REDIS_PORT` 는 `.env` 에 주입되어야 한다(전 항목 fail-fast 원칙 그대로).
+
 ### `.env.example`
 
 Redis 접속 정보를 추가한다. `REFRESH_TOKEN_STORE=redis` 로 바꿀 때 쓴다.
@@ -523,7 +575,7 @@ REDIS_PORT=6379
 
 요구사항 (5) 를 충족한다.
 
-`REFRESH_TOKEN_STORE`: 기본 `rdb`. `redis` 로 바꾸면 `RedisConfig`·`RedisRefreshTokenStore` 가 뜨고 RDB 저장소·스케줄러가 내려간다. 저장소 교체에 필요한 것은 이 환경변수와 Redis 접속 정보뿐이며 애플리케이션 코드는 그대로다.
+`REFRESH_TOKEN_STORE`: `rdb` 또는 `redis` 를 명시 주입한다. `redis` 면 `AuthRedisConfig`·`RedisRefreshTokenStore` 가 뜨고 RDB 저장소·스케줄러가 내려간다. 저장소 교체에 필요한 것은 이 환경변수와 Redis 접속 정보뿐이며 애플리케이션 코드는 그대로다.
 
 ### `scripts/local/docker-compose.yml` (수정)
 

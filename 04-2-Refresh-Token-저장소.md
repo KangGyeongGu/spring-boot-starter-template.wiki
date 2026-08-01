@@ -95,7 +95,7 @@ Refresh Token 을 한 번 쓸 때마다 새 것으로 교체하고 옛것을 폐
 
 (5) 만료된 토큰 행을 주기적으로 지우는 스케줄러(`RefreshTokenScheduler`).
 
-(6) 저장소 선택과 쿠키를 위한 설정 키(`application.yml`).
+(6) 저장소 선택과 쿠키를 위한 설정 키(`application.yaml`).
 
 (7) 리포지토리 연산이 회전·재사용 탐지에 필요한 성질을 갖는지 검증하는 통합 테스트.
 
@@ -280,7 +280,7 @@ import java.util.Optional;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb")
 public class RdbRefreshTokenStore implements RefreshTokenStore {
 
     private final RefreshTokenRepository refreshTokenRepository;
@@ -336,7 +336,7 @@ public class RdbRefreshTokenStore implements RefreshTokenStore {
 
 요구사항 (4) 를 충족한다.
 
-`@ConditionalOnProperty(havingValue = "rdb", matchIfMissing = true)`: `app.refresh-token.store` 가 `rdb` 이거나 없으면 등록된다. 저장소 기본값이 RDB 라는 뜻이며, Redis 구현은 04-4 에서 `redis` 값에 건다.
+`@ConditionalOnProperty(havingValue = "rdb")`: `app.refresh-token.store` 가 명시적으로 `rdb` 일 때만 등록된다. 값은 `.env` 로 반드시 주입되므로 미주입 폴백은 없다. Redis 구현은 04-4 에서 `redis` 값에 건다.
 
 `consume`: 회전과 재사용 탐지를 담는다. 순서는 다음과 같다.
 
@@ -371,7 +371,7 @@ import org.springframework.stereotype.Component;
 @Component
 @EnableScheduling
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.refresh-token.store", havingValue = "rdb")
 public class RefreshTokenScheduler {
 
     private final RdbRefreshTokenStore rdbRefreshTokenStore;
@@ -398,22 +398,21 @@ public class RefreshTokenScheduler {
 
 ## 9. 설정 추가
 
-### `application.yml`
+### `application.yaml`
 
 저장소를 켜는 키와 쿠키 값을 추가한다. 저장소 선택은 환경변수 `REFRESH_TOKEN_STORE` 로 주입한다.
 
 ```yaml
 spring:
   application:
-    name: spring-template
+    name: spring-boot-starter-template
 
   profiles:
     default: local
 
-  # 환경별 설정은 각 application-{env}.yml 이 자기 .env.{env} 를 import 한다(local↔.env.local, prod↔.env.prod).
 
   lifecycle:
-    timeout-per-shutdown-phase: 20s
+    timeout-per-shutdown-phase: 30s
 
   datasource:
     url: ${DB_URL}
@@ -447,7 +446,6 @@ app:
     store: ${REFRESH_TOKEN_STORE}
     cookie:
       name: refresh_token
-      # reissue/logout에만 쿠키가 실리도록 auth 경로로 좁힌다
       path: /api/v1/auth
 ```
 
@@ -476,7 +474,7 @@ REFRESH_TOKEN_STORE=rdb
 
 요구사항 (6) 을 충족한다.
 
-`secure`·`sameSite`: 프로파일별로 다르므로 `application-local.yml`·`application-prod.yml` 에 나눠 두며, 04-3 에서 채운다.
+`secure`·`sameSite`: 프로파일별로 다르므로 `application-local.yaml`·`application-prod.yaml` 에 나눠 두며, 04-3 에서 채운다.
 
 </br>
 
